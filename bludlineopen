@@ -42,7 +42,7 @@ end
 
 local RunService       = game:GetService("RunService")
 local Players          = game:GetService("Players")
-local Workspace        = workspace or Workspace or game:GetService("Workspace")
+local Workspace        = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
 
 local lpWait = 0
@@ -6220,21 +6220,17 @@ function BX.getClickedLeaderboardPlayer(mx, my)
     for _, c in ipairs(list:GetChildren()) do
         if c.Name:find("PlayerTemplate") and c.AbsolutePosition then
             local pos = c.AbsolutePosition
-            if pos.X > 0 and pos.Y >= 0 and (not vp or pos.Y < vp.Y) then
-                local sz = c.AbsoluteSize
-                local saneW = sz and type(sz.X) == "number" and sz.X >= 80 and sz.X <= 500
-                local saneH = sz and type(sz.Y) == "number" and sz.Y >= 14 and sz.Y <= 60
-                local w = saneW and sz.X or ((vp and (vp.X - pos.X)) or 260)
-                local defaultH = (c.Name == "PlayerTemplate1") and 20 or ((c.Name == "PlayerTemplate2") and 30 or 24)
-                local h = saneH and sz.Y or defaultH
-                table.insert(templates, {
-                    btn = c,
-                    minX = pos.X - 15,
-                    maxX = pos.X + w + 15,
-                    y = pos.Y,
-                    h = h
-                })
-            end
+            local sz = c.AbsoluteSize
+            local w = (sz and sz.X > 0) and sz.X or 300
+            local h = (sz and sz.Y > 0) and sz.Y or 28
+            table.insert(templates, {
+                btn = c,
+                minX = pos.X - 15,
+                maxX = pos.X + w + 15,
+                minY = pos.Y - 4,
+                maxY = pos.Y + h + 4,
+                y = pos.Y
+            })
         end
     end
     if #templates == 0 then return nil end
@@ -6242,13 +6238,7 @@ function BX.getClickedLeaderboardPlayer(mx, my)
 
     local allPlayers = Players:GetPlayers()
     for idx, t in ipairs(templates) do
-        local nextT = templates[idx + 1]
-        local minY = t.y - 1
-        local maxY = t.y + t.h
-        if nextT and nextT.y > t.y and maxY > nextT.y then
-            maxY = nextT.y - 1
-        end
-        if mx >= t.minX and mx <= t.maxX and my >= minY and my <= maxY then
+        if mx >= t.minX and mx <= t.maxX and my >= t.minY and my <= t.maxY then
             local pNameObj = t.btn:FindFirstChild("PlayerName")
             local charName = pNameObj and pNameObj.Text
             local matched = nil
@@ -6381,10 +6371,13 @@ end
 _G.Bloodline_inputConn = UserInputService.InputBegan:Connect(function(input)
     local itype = input.UserInputType
     if itype == Enum.UserInputType.MouseButton1 then
-        if not ismouse1pressed then
-            local mx, my = BX.getMouseCoords()
-            pcall(BX.handleLeftClick, mx, my)
+        local pos = input.Position
+        local mx = pos and pos.X or 0
+        local my = pos and pos.Y or 0
+        if mx == 0 and my == 0 then
+            mx, my = BX.getMouseCoords()
         end
+        pcall(BX.handleLeftClick, mx, my)
     elseif itype == Enum.UserInputType.Keyboard then
         if input.KeyCode == Enum.KeyCode.X then
             pcall(BX.handleXKey)
@@ -6622,9 +6615,8 @@ BX.onRender = function(now)
     end
 
     -- Direct hardware click & key detection (0ms latency, bypasses Roblox GUI input sinks)
-    local rbxActive = (type(isrbxactive) ~= "function") or isrbxactive()
     if ismouse1pressed then
-        local isM1 = rbxActive and ismouse1pressed()
+        local isM1 = ismouse1pressed()
         if isM1 and not Card.lastM1State then
             local mx, my = BX.getMouseCoords()
             pcall(BX.handleLeftClick, mx, my)
