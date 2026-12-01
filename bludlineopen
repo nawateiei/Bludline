@@ -479,6 +479,7 @@ local S = {
     bl_trap_max_dist = 250,
     bl_trap_floor_chams = true,
     bl_trap_cham_trans = 0.35,
+    bl_hyuga_void = true,
 
     bl_rift_en = true,
     bl_rift_box = true,
@@ -662,6 +663,7 @@ if ok_jdui and res_jdui then
     islTrap:AddToggle({ Title = "Spike Traps", Flag = "bl_trap_spikes", Default = true, Callback = function(v) S.bl_trap_spikes = v; settingsVersion = settingsVersion + 1 end })
     islTrap:AddToggle({ Title = "Fake Floors (Breakable)", Flag = "bl_trap_floors", Default = true, Callback = function(v) S.bl_trap_floors = v; settingsVersion = settingsVersion + 1 end })
     islTrap:AddToggle({ Title = "Dungeon Buttons", Flag = "bl_trap_buttons", Default = true, Callback = function(v) S.bl_trap_buttons = v; settingsVersion = settingsVersion + 1 end })
+    islTrap:AddToggle({ Title = "Hyuga Boss Real Void", Flag = "bl_hyuga_void", Default = true, Callback = function(v) S.bl_hyuga_void = v; settingsVersion = settingsVersion + 1 end })
     islTrap:AddToggle({ Title = "Show Boxes", Flag = "bl_trap_box", Default = true, Callback = function(v) S.bl_trap_box = v; settingsVersion = settingsVersion + 1 end })
     islTrap:AddToggle({ Title = "Show Names", Flag = "bl_trap_name", Default = true, Callback = function(v) S.bl_trap_name = v; settingsVersion = settingsVersion + 1 end })
     islTrap:AddToggle({ Title = "Show Distance", Flag = "bl_trap_dist", Default = true, Callback = function(v) S.bl_trap_dist = v; settingsVersion = settingsVersion + 1 end })
@@ -1409,6 +1411,24 @@ local function hideEventSlot()
     if evVis.tracer then eventTracer.Visible = false; evVis.tracer = false end
 end
 
+local hyugaQuad = Drawing.new("Quad")
+hyugaQuad.Thickness = 0; hyugaQuad.Filled = true; hyugaQuad.Color = Color3.fromRGB(0, 255, 170); hyugaQuad.Transparency = 0.35; hyugaQuad.Visible = false
+
+local hyugaQuadOut = Drawing.new("Quad")
+hyugaQuadOut.Thickness = 2.5; hyugaQuadOut.Filled = false; hyugaQuadOut.Color = Color3.fromRGB(0, 255, 170); hyugaQuadOut.Visible = false
+
+local hyugaTag = Drawing.new("Text")
+hyugaTag.Size = 14; hyugaTag.Font = Drawing.Fonts.SystemBold; hyugaTag.Center = true; hyugaTag.Outline = true; hyugaTag.Color = Color3.fromRGB(80, 255, 200); hyugaTag.Visible = false
+
+local hyugaVis = { quad = false, quadOut = false, tag = false, tx = nil, ty = nil, lastText = "", textAt = 0 }
+local function hideHyugaSlot()
+    if hyugaVis.quad then hyugaQuad.Visible = false; hyugaVis.quad = false end
+    if hyugaVis.quadOut then hyugaQuadOut.Visible = false; hyugaVis.quadOut = false end
+    if hyugaVis.tag then hyugaTag.Visible = false; hyugaVis.tag = false end
+end
+
+_G.Bloodline_hyugaDrawings = { hyugaQuad, hyugaQuadOut, hyugaTag }
+
 _G.Bloodline_mobPool      = mobPool
 _G.Bloodline_corruptPool  = corruptPool
 _G.Bloodline_riftPool     = riftPool
@@ -1536,6 +1556,10 @@ _G.Bloodline_cleanup = function()
     if _G.Bloodline_eventBox then safeRemove(_G.Bloodline_eventBox); _G.Bloodline_eventBox = nil end
     if _G.Bloodline_eventTag then safeRemove(_G.Bloodline_eventTag); _G.Bloodline_eventTag = nil end
     if _G.Bloodline_eventTracer then safeRemove(_G.Bloodline_eventTracer); _G.Bloodline_eventTracer = nil end
+    if _G.Bloodline_hyugaDrawings then
+        for _, d in ipairs(_G.Bloodline_hyugaDrawings) do safeRemove(d) end
+        _G.Bloodline_hyugaDrawings = nil
+    end
 
     if _G.Bloodline_mobPool then
         for _, s in ipairs(_G.Bloodline_mobPool) do
@@ -1614,6 +1638,7 @@ local COL_ITEM_DEFAULT = Color3.fromRGB(0, 255, 120)
 local trackedMobs, trackedCorrupt, trackedRifts, trackedNPCs, trackedItems, trackedTraps = {}, {}, {}, {}, {}, {}
 local trackedChakraUsers, trackedChakraText, trackedChakraTitle, trackedChakraCount = {}, "", "", 0
 local trackedBeastTamer = nil
+local trackedHyugaVoid  = nil
 
 local notifiedItems       = {}
 local notifiedChakraUsers = {}
@@ -2260,6 +2285,7 @@ local P_playerNames, P_playerChars = {}, {}
 local P_freshCands, P_freshMobs, P_freshNPCs, P_freshCorrupt, P_freshRifts, P_freshItems, P_freshTraps = {}, {}, {}, {}, {}, {}, {}
 local P_liveItemAddrs, P_liveBeastKeys, P_livePumpkinKeys, P_liveRiftAddrs = {}, {}, {}, {}
 local P_freshBeastTamer = nil
+local P_freshHyugaVoid = nil
 local P_needMobs = false
 local seenTraps = {}
 
@@ -2574,6 +2600,54 @@ local function processObject(obj, didYield)
             pcall(processTrap, spk, "Spike")
             return
         end
+    end
+
+    -- Hyuga Boss Real Void Entrance (CanCollide == false / no TouchInterest)
+    if isModel and objName == "Hyuga BossEntrances" then
+        if S.bl_hyuga_void then
+            local entrances = obj:GetChildren()
+            for j = 1, #entrances do
+                local ent = entrances[j]
+                if ent then
+                    local parts = ent:GetChildren()
+                    local isReal = false
+                    local minX, maxX, minZ, maxZ, sumY, pCount = 1e9, -1e9, 1e9, -1e9, 0, 0
+                    for k = 1, #parts do
+                        local pt = parts[k]
+                        if pt then
+                            if pt.CanCollide == false or not pt:FindFirstChild("TouchInterest") then
+                                isReal = true
+                            end
+                            local okPos, pPos = pcall(getPosOf, pt)
+                            local okSz, pSz = pcall(getSizeOf, pt)
+                            if okPos and okSz and isValidVec3(pPos) and isValidVec3(pSz) then
+                                local hx, hz = pSz.X * 0.5, pSz.Z * 0.5
+                                if (pPos.X - hx) < minX then minX = pPos.X - hx end
+                                if (pPos.X + hx) > maxX then maxX = pPos.X + hx end
+                                if (pPos.Z - hz) < minZ then minZ = pPos.Z - hz end
+                                if (pPos.Z + hz) > maxZ then maxZ = pPos.Z + hz end
+                                sumY = sumY + pPos.Y + (pSz.Y * 0.5)
+                                pCount = pCount + 1
+                            end
+                        end
+                    end
+                    if isReal and pCount > 0 then
+                        local avgY = sumY / pCount
+                        P_freshHyugaVoid = {
+                            inst = ent,
+                            name = ent.Name,
+                            pos  = Vector3.new((minX + maxX) * 0.5, avgY, (minZ + maxZ) * 0.5),
+                            c1   = Vector3.new(minX, avgY, minZ),
+                            c2   = Vector3.new(maxX, avgY, minZ),
+                            c3   = Vector3.new(maxX, avgY, maxZ),
+                            c4   = Vector3.new(minX, avgY, maxZ),
+                        }
+                        break
+                    end
+                end
+            end
+        end
+        return
     end
 
     -- Beast Tamer
@@ -2952,6 +3026,7 @@ local function runScanPass()
     table.clear(seenTraps)
     P_liveItemAddrs, P_liveBeastKeys, P_livePumpkinKeys, P_liveRiftAddrs = {}, {}, {}, {}
     P_freshBeastTamer = nil
+    P_freshHyugaVoid = nil
 
     P_needMobs = (S.bl_jutsu_tag and S.bl_jutsu_mobs) and true or false
 
@@ -3066,6 +3141,7 @@ local function runScanPass()
     trackedTraps      = P_freshTraps
     trackedItems      = P_freshItems
     trackedBeastTamer = P_freshBeastTamer
+    trackedHyugaVoid  = P_freshHyugaVoid
     drawDirty         = true
 
     local okC = pcall(scanChakra)
@@ -4099,6 +4175,72 @@ function BX.renderBeastTamer()
     if not (bt and S.bl_ev_beast_esp and drawBeastTamer(bt)) then
         hideEventSlot()
     end
+end
+
+-- ---------------- HYUGA BOSS REAL VOID ENTRANCE ----------------
+function BX.renderHyugaVoid()
+    local hv = trackedHyugaVoid
+    if not (hv and not hv.dead and S.bl_hyuga_void and hv.pos and isValidVec3(hv.pos)) then
+        hideHyugaSlot()
+        return
+    end
+    if hv.inst then
+        local okP, hasP = pcall(checkHasParent, hv.inst)
+        if not okP or not hasP then
+            hv.dead = true
+            hideHyugaSlot()
+            return
+        end
+    end
+    local dist = (rCamPos - hv.pos).Magnitude
+    if dist > 600 then
+        hideHyugaSlot()
+        return
+    end
+
+    local okS, sp, onScreen = pcall(WorldToScreen, hv.pos)
+    if not okS or not onScreen or not isValidVec2(sp) then
+        hideHyugaSlot()
+        return
+    end
+
+    local ok1, p1, on1 = pcall(WorldToScreen, hv.c1)
+    local ok2, p2, on2 = pcall(WorldToScreen, hv.c2)
+    local ok3, p3, on3 = pcall(WorldToScreen, hv.c3)
+    local ok4, p4, on4 = pcall(WorldToScreen, hv.c4)
+
+    if ok1 and ok2 and ok3 and ok4 and on1 and on2 and on3 and on4
+        and isReasonableVec2(p1) and isReasonableVec2(p2) and isReasonableVec2(p3) and isReasonableVec2(p4) then
+        hyugaQuad.PointA = p1
+        hyugaQuad.PointB = p2
+        hyugaQuad.PointC = p3
+        hyugaQuad.PointD = p4
+        if not hyugaVis.quad then hyugaQuad.Visible = true; hyugaVis.quad = true end
+
+        hyugaQuadOut.PointA = p1
+        hyugaQuadOut.PointB = p2
+        hyugaQuadOut.PointC = p3
+        hyugaQuadOut.PointD = p4
+        if not hyugaVis.quadOut then hyugaQuadOut.Visible = true; hyugaVis.quadOut = true end
+    else
+        if hyugaVis.quad then hyugaQuad.Visible = false; hyugaVis.quad = false end
+        if hyugaVis.quadOut then hyugaQuadOut.Visible = false; hyugaVis.quadOut = false end
+    end
+
+    if (rNow - hyugaVis.textAt) >= TEXT_INTERVAL then
+        hyugaVis.textAt = rNow
+        local label = string.format("* REAL HYUGA VOID (%s) * [%dm]", tostring(hv.name or "Entrance"), floor(dist))
+        if label ~= hyugaVis.lastText then
+            hyugaTag.Text = label
+            hyugaVis.lastText = label
+        end
+    end
+    local tx, ty = floor(sp.X), floor(sp.Y) - 10
+    if hyugaVis.tx ~= tx or hyugaVis.ty ~= ty then
+        hyugaVis.tx = tx; hyugaVis.ty = ty
+        hyugaTag.Position = Vector2.new(tx, ty)
+    end
+    if not hyugaVis.tag then hyugaTag.Visible = true; hyugaVis.tag = true end
 end
 
 -- ---------------- JUTSU / SUB / IFRAME / MODE / STUN / STAMINA TAGS ----------------
@@ -5387,6 +5529,7 @@ function BX.hideAllDrawings()
     setHud(csHudTitle, false)
     setHud(csHudContent, false)
     hideEventSlot()
+    hideHyugaSlot()
     BX.hideJutsuTags(1)
     BX.hideSubTags(1)
     BX.hideIFrameTags(1)
@@ -5452,6 +5595,7 @@ function BX.renderFrame()
         drawItems = {}
         drawDirty = true
         trackedBeastTamer = nil
+        trackedHyugaVoid = nil
         trackedChakraUsers = {}
         trackedChakraCount = 0
         JutsuRadar.roots = {}
@@ -5485,6 +5629,7 @@ function BX.renderFrame()
     pcall(BX.renderItems)
     pcall(BX.renderChakraHud)
     pcall(BX.renderBeastTamer)
+    pcall(BX.renderHyugaVoid)
     table.clear(tagOffsets)
     pcall(BX.renderJutsuTags)
     pcall(BX.renderSubTags)
