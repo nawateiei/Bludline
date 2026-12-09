@@ -633,6 +633,16 @@ if ok_jdui and res_jdui then
         ui.CaptureInput = true
         if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
         if ui.SetOpen then pcall(ui.SetOpen, ui, false) else ui.Visible = false end
+        -- Prevent Ctrl + Spacebar from popping up the UI when it is closed
+        if ui.OpenSearch then
+            local origOpenSearch = ui.OpenSearch
+            ui.OpenSearch = function(self, query)
+                if not self.Visible then
+                    return self
+                end
+                return origOpenSearch(self, query)
+            end
+        end
     end)
 
     -- ================= TAB 1: World ESP =================
