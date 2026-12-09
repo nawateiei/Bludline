@@ -3301,7 +3301,7 @@ local function runDebrisStep(now, doRiftScan)
                                 local deltaY = myPos.Y - pPos.Y
                                 local maxRadius = max(13.0, (s.X * 0.48))
                                 local isAtMyFeet = (horizDist <= maxRadius and deltaY >= -8.0 and deltaY <= 100.0)
-                                local isSandSize = (s.X >= 8 and s.X <= 38)
+                                local isSandSize = (s.X >= 11 and s.X <= 16 and s.Z >= 11 and s.Z <= 16)
 
                                 if isAtMyFeet and isSandSize and (now - lastAutoDefAt) > 1.2 then
                                     lastAutoDefAt = now
