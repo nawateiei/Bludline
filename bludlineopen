@@ -512,6 +512,9 @@ local S = {
     bl_cs_notify = true,
     bl_cs_use_notify = true,
     bl_cs_hud = true,
+    bl_hotbar_cd = true,
+    bl_hotbar_cd_size = 18,
+    bl_hotbar_cd_col = Color3.fromRGB(255, 220, 90),
 
     bl_item_en = true,
     bl_item_box = false,
@@ -811,6 +814,31 @@ if ok_jdui and res_jdui then
     islCfg:AddToggle({ Title = "Show Own Mode Status", Flag = "bl_mode_self", Default = false, Callback = function(v) S.bl_mode_self = v; settingsVersion = settingsVersion + 1 end })
     islCfg:AddToggle({ Title = "Show Own Stun Status", Flag = "bl_stun_self", Default = false, Callback = function(v) S.bl_stun_self = v; settingsVersion = settingsVersion + 1 end })
     islCfg:AddToggle({ Title = "Show Own Stamina Counter", Flag = "bl_stamina_self", Default = false, Callback = function(v) S.bl_stamina_self = v; settingsVersion = settingsVersion + 1 end })
+
+    local islHotbarCd = tabCombat:AddIsland({ Title = "Hotbar Cooldowns" })
+    islHotbarCd:AddToggle({ Title = "Hotbar Cooldown Numbers", Flag = "bl_hotbar_cd", Default = true, Callback = function(v) S.bl_hotbar_cd = v; settingsVersion = settingsVersion + 1 end })
+    islHotbarCd:AddSlider({
+        Title = "Cooldown Text Size",
+        Flag = "bl_hotbar_cd_size",
+        Min = 10, Max = 36, Step = 1,
+        Default = 18,
+        Suffix = " px",
+        Callback = function(v)
+            S.bl_hotbar_cd_size = math.floor(tonumber(v) or 18)
+            settingsVersion = settingsVersion + 1
+        end
+    })
+    islHotbarCd:AddColorPicker({
+        Title = "Cooldown Text Color",
+        Flag = "bl_hotbar_cd_col",
+        Default = Color3.fromRGB(255, 220, 90),
+        Callback = function(col)
+            if col then
+                S.bl_hotbar_cd_col = col
+                settingsVersion = settingsVersion + 1
+            end
+        end
+    })
 
     local islJutsu = tabCombat:AddIsland({ Title = "Jutsu Overhead Tags" })
     islJutsu:AddToggle({ Title = "Show Jutsu Above Head", Flag = "bl_jutsu_tag", Default = true, Callback = function(v) S.bl_jutsu_tag = v; settingsVersion = settingsVersion + 1 end })
@@ -1197,6 +1225,20 @@ csHudContent.Outline = true
 csHudContent.Visible = false
 csHudContent.Position = Vector2.new(16, 238)
 
+local hotbarCdTags = {}
+for i = 1, 12 do
+    local t = Drawing.new("Text")
+    t.Size = 18
+    t.Font = Drawing.Fonts.SystemBold
+    t.Color = Color3.fromRGB(255, 220, 90)
+    t.Center = true
+    t.Outline = true
+    t.Visible = false
+    t.ZIndex = 20
+    hotbarCdTags[i] = { tag = t, vis = false, text = "", x = nil, y = nil, col = nil, size = nil }
+end
+_G.Bloodline_hotbarCdTags = hotbarCdTags
+
 -- Jutsu Overhead Tag State
 JutsuRadar = {
     tags = {},
@@ -1517,6 +1559,13 @@ _G.Bloodline_cleanup = function()
     if _G.Bloodline_csHudContent then
         safeRemove(_G.Bloodline_csHudContent)
         _G.Bloodline_csHudContent = nil
+    end
+
+    if _G.Bloodline_hotbarCdTags then
+        for i = 1, #_G.Bloodline_hotbarCdTags do
+            safeRemove(_G.Bloodline_hotbarCdTags[i].tag)
+        end
+        _G.Bloodline_hotbarCdTags = nil
     end
 
     if _G.Bloodline_JutsuRadar and _G.Bloodline_JutsuRadar.tags then
@@ -2867,84 +2916,125 @@ local function scanChakra()
         end
         local cdFolder = cdFolderCache
         local settingsFolder = settingsFolderCache
+        local now = os.clock()
+        local serverNow = os.time()
+
+        local candidates = {}
+        local csValByName = {}
+        local currSkillByName = {}
+
         if cdFolder then
             local cdList = cdFolder:GetChildren()
-            local now = os.clock()
             for i = 1, #cdList do
                 local pFolder = cdList[i]
-                local csVal = pFolder and (pFolder:FindFirstChild("Chakra Sense") or pFolder:FindFirstChild("ChakraSense"))
-                if csVal then
-                    local pName = pFolder.Name
-                    if pName ~= P_myName then
-                        local char = P_playerChars and P_playerChars[pName]
-                        if not char then
-                            local pObj = Players:FindFirstChild(pName)
-                            char = pObj and pObj.Character
-                        end
-                        local torso = char and (char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
-                        local root = char and (char:FindFirstChild("HumanoidRootPart") or torso)
+                local pName = pFolder.Name
+                if pName ~= P_myName then
+                    local csVal = pFolder:FindFirstChild("Chakra Sense") or pFolder:FindFirstChild("ChakraSense")
+                    if csVal then
+                        candidates[pName] = true
+                        csValByName[pName] = csVal
+                    end
+                end
+            end
+        end
 
-                        local isCasting = false
-                        local pSettings = settingsFolder and settingsFolder:FindFirstChild(pName)
-                        local currSkill = pSettings and pSettings:FindFirstChild("CurrentSkill")
-                        if currSkill and tostring(currSkill.Value):lower():find("chakra sense") then
-                            isCasting = true
-                            chakraCastExpiresAt[pName] = now + 4.0
-                        end
-
-                        local cdNum = tonumber(csVal.Value) or 0
-                        local prevCd = lastChakraCdVal[pName]
-                        if prevCd and cdNum > (prevCd + 0.5) then
-                            isCasting = true
-                            chakraCastExpiresAt[pName] = now + 4.0
-                        end
-                        lastChakraCdVal[pName] = cdNum
-
-                        if not isCasting and (chakraCastExpiresAt[pName] and now < chakraCastExpiresAt[pName]) then
-                            isCasting = true
-                        end
-
-                        if not isCasting and char then
-                            if char:FindFirstChild("ChakraSense") or (torso and torso:FindFirstChild("ChakraSense")) or (root and root:FindFirstChild("ChakraSense")) then
-                                isCasting = true
-                            end
-                        end
-
-                        local distStuds = nil
-                        local myPos = (P_myPos and isValidVec3(P_myPos) and P_myPos.Magnitude > 0 and P_myPos) or lastMyPos
-                        if myPos and root then
-                            local okP, rp = pcall(getPosOf, root)
-                            if okP and isValidVec3(rp) then
-                                distStuds = math.floor((myPos - rp).Magnitude)
-                            end
-                        end
-
-                        freshChakra[#freshChakra + 1] = {
-                            name = pName,
-                            isCasting = isCasting,
-                            dist = distStuds,
-                        }
-
-                        if not notifiedChakraUsers[pName] then
-                            notifiedChakraUsers[pName] = true
-                            if S.bl_cs_notify then
-                                pcall(notify, "Chakra Sense Detected!", string.format("%s has Chakra Sense in loadout!", pName), 7)
-                            end
-                        end
-
-                        if isCasting then
-                            if not lastChakraCastState[pName] then
-                                lastChakraCastState[pName] = true
-                                if S.bl_cs_use_notify then
-                                    local distInfo = distStuds and string.format(" (%d studs away)", distStuds) or " (Far Away / Map-Wide)"
-                                    pcall(notify, "CHAKRA SENSE ACTIVE!", string.format("%s is using Chakra Sense right now%s!", pName, distInfo), 6)
-                                end
-                            end
-                        else
-                            lastChakraCastState[pName] = false
+        if settingsFolder then
+            local setList = settingsFolder:GetChildren()
+            for i = 1, #setList do
+                local pFolder = setList[i]
+                local pName = pFolder.Name
+                if pName ~= P_myName then
+                    local currSkill = pFolder:FindFirstChild("CurrentSkill")
+                    if currSkill then
+                        currSkillByName[pName] = currSkill
+                        if tostring(currSkill.Value):lower():find("chakra sense") then
+                            candidates[pName] = true
                         end
                     end
                 end
+            end
+        end
+
+        for pName, exp in pairs(chakraCastExpiresAt) do
+            if pName ~= P_myName and now < exp then
+                candidates[pName] = true
+            end
+        end
+
+        for pName in pairs(candidates) do
+            local char = P_playerChars and P_playerChars[pName]
+            if not char then
+                local pObj = Players:FindFirstChild(pName)
+                char = pObj and pObj.Character
+            end
+            local torso = char and (char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
+            local root = char and (char:FindFirstChild("HumanoidRootPart") or torso)
+
+            local isCasting = false
+            local currSkill = currSkillByName[pName]
+            if currSkill and tostring(currSkill.Value):lower():find("chakra sense") then
+                isCasting = true
+                chakraCastExpiresAt[pName] = now + 4.0
+            end
+
+            local csVal = csValByName[pName]
+            if csVal then
+                local cdNum = tonumber(csVal.Value) or 0
+                local prevCd = lastChakraCdVal[pName]
+                if prevCd ~= nil then
+                    if cdNum > (prevCd + 0.1) then
+                        isCasting = true
+                        chakraCastExpiresAt[pName] = now + 4.0
+                    end
+                elseif cdNum > 0 and cdNum >= (serverNow - 4.0) and cdNum <= (serverNow + 5.0) then
+                    isCasting = true
+                    chakraCastExpiresAt[pName] = now + 4.0
+                end
+                lastChakraCdVal[pName] = cdNum
+            end
+
+            if not isCasting and (chakraCastExpiresAt[pName] and now < chakraCastExpiresAt[pName]) then
+                isCasting = true
+            end
+
+            if not isCasting and char then
+                if char:FindFirstChild("ChakraSense") or (torso and torso:FindFirstChild("ChakraSense")) or (root and root:FindFirstChild("ChakraSense")) then
+                    isCasting = true
+                end
+            end
+
+            local distStuds = nil
+            local myPos = (P_myPos and isValidVec3(P_myPos) and P_myPos.Magnitude > 0 and P_myPos) or lastMyPos
+            if myPos and root then
+                local okP, rp = pcall(getPosOf, root)
+                if okP and isValidVec3(rp) then
+                    distStuds = math.floor((myPos - rp).Magnitude)
+                end
+            end
+
+            freshChakra[#freshChakra + 1] = {
+                name = pName,
+                isCasting = isCasting,
+                dist = distStuds,
+            }
+
+            if not notifiedChakraUsers[pName] then
+                notifiedChakraUsers[pName] = true
+                if S.bl_cs_notify then
+                    pcall(notify, "Chakra Sense Detected!", string.format("%s has Chakra Sense in loadout!", pName), 7)
+                end
+            end
+
+            if isCasting then
+                if not lastChakraCastState[pName] then
+                    lastChakraCastState[pName] = true
+                    if S.bl_cs_use_notify then
+                        local distInfo = distStuds and string.format(" (%d studs away)", distStuds) or " (Far Away / Map-Wide)"
+                        pcall(notify, "CHAKRA SENSE ACTIVE!", string.format("%s is using Chakra Sense right now%s!", pName, distInfo), 6)
+                    end
+                end
+            else
+                lastChakraCastState[pName] = false
             end
         end
     end
@@ -2956,38 +3046,6 @@ local function scanChakra()
             lastChakraCastState[pName] = nil
             lastChakraCdVal[pName] = nil
             chakraCastExpiresAt[pName] = nil
-        end
-    end
-
-    if S.bl_cs_en and settingsFolderCache then
-        local setList = settingsFolderCache:GetChildren()
-        for i = 1, #setList do
-            local pFolder = setList[i]
-            local pName = pFolder.Name
-            if pName ~= P_myName then
-                local alreadyAdded = false
-                for j = 1, #freshChakra do
-                    if freshChakra[j].name == pName then alreadyAdded = true; break end
-                end
-                if not alreadyAdded then
-                    local currSkill = pFolder:FindFirstChild("CurrentSkill")
-                    if currSkill and tostring(currSkill.Value):lower():find("chakra sense") then
-                        local pObj = Players:FindFirstChild(pName)
-                        local char = (P_playerChars and P_playerChars[pName]) or (pObj and pObj.Character)
-                        local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"))
-                        local distStuds = nil
-                        if P_myPos and root then
-                            local okP, rp = pcall(getPosOf, root)
-                            if okP and isValidVec3(rp) then distStuds = math.floor((P_myPos - rp).Magnitude) end
-                        end
-                        freshChakra[#freshChakra + 1] = {
-                            name = pName,
-                            isCasting = true,
-                            dist = distStuds,
-                        }
-                    end
-                end
-            end
         end
     end
 
@@ -3349,7 +3407,7 @@ BX.startCs = function()
                     task.wait(1.0)
                 end
             end
-            task.wait(0.25)
+            task.wait(0.08)
         end
     end)
 end
@@ -4118,6 +4176,224 @@ function BX.renderChakraHud()
     setHud(csHudTitle, false)
     setHud(csHudContent, false)
     return false
+end
+
+-- ---------------- HOTBAR COOLDOWN NUMBERS ----------------
+local lastHotbarScanAt = 0
+local cachedLoadoutGui, cachedMessageFrameGui = nil, nil
+local cachedSlotRefs = {}
+local activeHotbarSlotIdx = nil
+local lastHotbarCastAt = 0
+local seenCooldownUsedAt = {}
+local learnedVariantToSlot = {}
+
+local SKILL_VARIANT_MAP = {
+    ["improved whirlwind"] = "leaf whirlwind",
+    ["smoldering earth"]   = "earth slam",
+    ["sand shield"]        = "gourd",
+    ["sand coffin"]        = "gourd",
+    ["sand barrage"]       = "gourd",
+    ["sand hail"]          = "gourd",
+    ["sand shuriken"]      = "gourd",
+    ["desert funeral"]     = "gourd",
+    ["sand clones"]        = "gourd",
+    ["sand armor"]         = "gourd",
+    ["lion barrage"]       = "lion's barrage",
+}
+
+local HOTBAR_KEY_TO_SLOT = {
+    [0x31] = 1, [0x32] = 2, [0x33] = 3, [0x34] = 4,
+    [0x35] = 5, [0x36] = 6, [0x37] = 7, [0x38] = 8,
+    [0x39] = 9, [0x30] = 10, [0xBD] = 11, [0xBB] = 12,
+}
+
+function BX.handleHotbarInput(vk)
+    local slotIdx = HOTBAR_KEY_TO_SLOT[vk]
+    if slotIdx then
+        activeHotbarSlotIdx = slotIdx
+        lastHotbarCastAt = os.clock()
+        return
+    end
+    if vk == 0x01 or vk == 0x02 then
+        if cachedLoadoutGui then
+            local lp = Players.LocalPlayer
+            local mouse = lp and lp:GetMouse()
+            if mouse then
+                local mx, my = mouse.X, mouse.Y
+                for i = 1, 12 do
+                    local slot = cachedSlotRefs[i] or cachedLoadoutGui:FindFirstChild("Slot" .. i)
+                    if slot then
+                        cachedSlotRefs[i] = slot
+                        local okP, pos = pcall(function() return slot.AbsolutePosition end)
+                        local okS, sz = pcall(function() return slot.AbsoluteSize end)
+                        if okP and okS and pos and sz and mx >= pos.X and mx <= (pos.X + sz.X) and my >= pos.Y and my <= (pos.Y + sz.Y) then
+                            activeHotbarSlotIdx = i
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        lastHotbarCastAt = os.clock()
+    end
+end
+
+local function hideHotbarCdTag(slotEntry)
+    if slotEntry.vis then
+        slotEntry.tag.Visible = false
+        slotEntry.vis = false
+    end
+end
+
+function BX.hideHotbarCooldowns()
+    for i = 1, 12 do
+        hideHotbarCdTag(hotbarCdTags[i])
+    end
+end
+
+function BX.renderHotbarCooldowns()
+    if not S.bl_hotbar_cd then
+        BX.hideHotbarCooldowns()
+        return false
+    end
+
+    local now = os.clock()
+    if (now - lastHotbarScanAt) < 0.05 then
+        return true
+    end
+    lastHotbarScanAt = now
+
+    local lp = Players.LocalPlayer
+    if not lp then
+        BX.hideHotbarCooldowns()
+        return false
+    end
+
+    if not cachedLoadoutGui or not cachedMessageFrameGui or not cachedLoadoutGui.Parent or not cachedMessageFrameGui.Parent then
+        local pg = lp:FindFirstChild("PlayerGui")
+        local cg = pg and pg:FindFirstChild("ClientGui")
+        local mf = cg and cg:FindFirstChild("Mainframe")
+        cachedLoadoutGui = mf and mf:FindFirstChild("Loadout")
+        cachedMessageFrameGui = mf and mf:FindFirstChild("MessageFrame")
+        table.clear(cachedSlotRefs)
+    end
+
+    if not cachedLoadoutGui or not cachedMessageFrameGui then
+        BX.hideHotbarCooldowns()
+        return false
+    end
+
+    local slotTitleByIdx = {}
+    local slotIdxByTitle = {}
+    for i = 1, 12 do
+        local slot = cachedSlotRefs[i]
+        if not slot or not slot.Parent then
+            slot = cachedLoadoutGui:FindFirstChild("Slot" .. i)
+            cachedSlotRefs[i] = slot
+        end
+        local slotText = slot and slot:FindFirstChild("SlotText")
+        local skillTitle = slotText and tostring(slotText.Text or "") or ""
+        local key = skillTitle:lower()
+        slotTitleByIdx[i] = key
+        if key ~= "" then
+            slotIdxByTitle[key] = i
+        end
+    end
+
+    local slotCds = {}
+    local msgChildren = cachedMessageFrameGui:GetChildren()
+    for i = 1, #msgChildren do
+        local cc = msgChildren[i]
+        local skillLbl = cc:FindFirstChild("SkillName")
+        local cdLbl = cc:FindFirstChild("CooldownText")
+        if cdLbl then
+            local usedAtVal = cc:FindFirstChild("UsedAt")
+            local totalCdVal = cc:FindFirstChild("totalCooldown")
+            local abVal = cc:FindFirstChild("abilityName")
+            local usedAtNum = usedAtVal and (tonumber(usedAtVal.Value) or 0) or 0
+            local totalCdNum = totalCdVal and (tonumber(totalCdVal.Value) or 0) or 0
+            local abStr = abVal and tostring(abVal.Value or "") or ""
+            local isActive = (usedAtNum > 0) or (totalCdNum > 0) or (abStr ~= "")
+            if isActive then
+                local sName = (skillLbl and tostring(skillLbl.Text or "")) or abStr
+                local cdStr = tostring(cdLbl.Text or "")
+                if sName ~= "" and cdStr ~= "" then
+                    local sKey = sName:lower()
+                    local targetIdx = slotIdxByTitle[sKey]
+                    if not targetIdx then
+                        local mappedTitle = SKILL_VARIANT_MAP[sKey] or learnedVariantToSlot[sKey]
+                        if mappedTitle then
+                            targetIdx = slotIdxByTitle[mappedTitle]
+                        end
+                    end
+                    if not targetIdx then
+                        -- Dynamic learning: if this is a newly cast variant right after pressing/clicking a slot
+                        local prevSeen = seenCooldownUsedAt[sKey]
+                        if (prevSeen == nil or usedAtNum > prevSeen + 0.1) and activeHotbarSlotIdx and (now - lastHotbarCastAt) <= 3.5 then
+                            local activeTitle = slotTitleByIdx[activeHotbarSlotIdx]
+                            if activeTitle and activeTitle ~= "" then
+                                learnedVariantToSlot[sKey] = activeTitle
+                                targetIdx = activeHotbarSlotIdx
+                            end
+                        end
+                    end
+                    if usedAtNum > 0 then
+                        seenCooldownUsedAt[sKey] = usedAtNum
+                    end
+                    if targetIdx then
+                        if not slotCds[targetIdx] then
+                            slotCds[targetIdx] = { cdStr }
+                        else
+                            slotCds[targetIdx][#slotCds[targetIdx] + 1] = cdStr
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    for i = 1, 12 do
+        local entry = hotbarCdTags[i]
+        local slot = cachedSlotRefs[i]
+        local cdList = slotCds[i]
+        local cdStr = cdList and table.concat(cdList, " | ") or nil
+
+        if slot and cdStr and cdStr ~= "" then
+            local okP, pos = pcall(function() return slot.AbsolutePosition end)
+            local okS, sz = pcall(function() return slot.AbsoluteSize end)
+            if okP and okS and pos and sz and sz.X > 0 and sz.Y > 0 then
+                local targetCol = S.bl_hotbar_cd_col or Color3.fromRGB(255, 220, 90)
+                local targetSize = S.bl_hotbar_cd_size or 18
+                local tx = pos.X + sz.X * 0.5
+                local ty = pos.Y + sz.Y * 0.5 - targetSize * 0.5
+                if entry.text ~= cdStr then
+                    entry.tag.Text = cdStr
+                    entry.text = cdStr
+                end
+                if entry.col ~= targetCol then
+                    entry.tag.Color = targetCol
+                    entry.col = targetCol
+                end
+                if entry.size ~= targetSize then
+                    entry.tag.Size = targetSize
+                    entry.size = targetSize
+                end
+                if entry.x ~= tx or entry.y ~= ty then
+                    entry.tag.Position = Vector2.new(tx, ty)
+                    entry.x, entry.y = tx, ty
+                end
+                if not entry.vis then
+                    entry.tag.Visible = true
+                    entry.vis = true
+                end
+            else
+                hideHotbarCdTag(entry)
+            end
+        else
+            hideHotbarCdTag(entry)
+        end
+    end
+    return true
 end
 
 -- ---------------- BEAST TAMER EVENT ----------------
@@ -5508,8 +5784,11 @@ end
 pcall(function()
     if UserInputService and UserInputService.InputBegan then
         _G.Bloodline_inputConn = UserInputService.InputBegan:Connect(function(input)
-            if type(input) == "table" and input.KeyCode == 0x58 then
-                pcall(BX.handleXKey)
+            if type(input) == "table" and input.KeyCode then
+                if input.KeyCode == 0x58 then
+                    pcall(BX.handleXKey)
+                end
+                pcall(BX.handleHotbarInput, input.KeyCode)
             end
         end)
     end
@@ -5538,6 +5817,7 @@ function BX.hideAllDrawings()
     for i = 1, ITEM_POOL_SIZE do local s = itemPool[i]; s.isShown = true; hideItemSlot(s) end
     setHud(csHudTitle, false)
     setHud(csHudContent, false)
+    BX.hideHotbarCooldowns()
     hideEventSlot()
     hideHyugaSlot()
     BX.hideJutsuTags(1)
@@ -5638,6 +5918,7 @@ function BX.renderFrame()
     pcall(BX.renderNPCs)
     pcall(BX.renderItems)
     pcall(BX.renderChakraHud)
+    pcall(BX.renderHotbarCooldowns)
     pcall(BX.renderBeastTamer)
     pcall(BX.renderHyugaVoid)
     table.clear(tagOffsets)
