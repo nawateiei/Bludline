@@ -515,6 +515,10 @@ local S = {
     bl_hotbar_cd = true,
     bl_hotbar_cd_size = 18,
     bl_hotbar_cd_col = Color3.fromRGB(255, 220, 90),
+    bl_hotbar_cd_col_lmb = Color3.fromRGB(255, 220, 90),
+    bl_hotbar_cd_col_rmb = Color3.fromRGB(100, 210, 255),
+    bl_hotbar_cd_col_mana_lmb = Color3.fromRGB(190, 120, 255),
+    bl_hotbar_cd_col_mana_rmb = Color3.fromRGB(255, 105, 165),
 
     bl_item_en = true,
     bl_item_box = false,
@@ -829,12 +833,46 @@ if ok_jdui and res_jdui then
         end
     })
     islHotbarCd:AddColorPicker({
-        Title = "Cooldown Text Color",
-        Flag = "bl_hotbar_cd_col",
+        Title = "Left Click Color",
+        Flag = "bl_hotbar_cd_col_lmb",
         Default = Color3.fromRGB(255, 220, 90),
         Callback = function(col)
             if col then
+                S.bl_hotbar_cd_col_lmb = col
                 S.bl_hotbar_cd_col = col
+                settingsVersion = settingsVersion + 1
+            end
+        end
+    })
+    islHotbarCd:AddColorPicker({
+        Title = "Right Click Color",
+        Flag = "bl_hotbar_cd_col_rmb",
+        Default = Color3.fromRGB(100, 210, 255),
+        Callback = function(col)
+            if col then
+                S.bl_hotbar_cd_col_rmb = col
+                settingsVersion = settingsVersion + 1
+            end
+        end
+    })
+    islHotbarCd:AddColorPicker({
+        Title = "Charged Mana Left Click Color",
+        Flag = "bl_hotbar_cd_col_mana_lmb",
+        Default = Color3.fromRGB(190, 120, 255),
+        Callback = function(col)
+            if col then
+                S.bl_hotbar_cd_col_mana_lmb = col
+                settingsVersion = settingsVersion + 1
+            end
+        end
+    })
+    islHotbarCd:AddColorPicker({
+        Title = "Charged Mana Right Click Color",
+        Flag = "bl_hotbar_cd_col_mana_rmb",
+        Default = Color3.fromRGB(255, 105, 165),
+        Callback = function(col)
+            if col then
+                S.bl_hotbar_cd_col_mana_rmb = col
                 settingsVersion = settingsVersion + 1
             end
         end
@@ -1539,6 +1577,7 @@ end
 --  GLOBAL CLEANUP
 -- ============================================================
 _G.Bloodline_cleanup = function()
+    if BX and BX.releaseBlock then pcall(BX.releaseBlock) end
     _G.Bloodline_running = false
     _G.Bloodline_gen = (_G.Bloodline_gen or 0) + 1
 
@@ -2905,31 +2944,52 @@ local cdFolderCache = nil
 local settingsFolderCache = nil
 local lastChakraCdVal = {}
 local chakraCastExpiresAt = {}
+local chakraSrc = { cd = nil, st = nil, at = -100 }
+local csValCache, csValAt = {}, {}
+
+local function findChakraVal(pFolder, pName, now)
+    local v = csValCache[pName]
+    if v and (now - (csValAt[pName] or 0)) < 5 then
+        local okP, par = pcall(getParent, v)
+        if okP and par then return v end
+    end
+    csValAt[pName] = now
+    v = pFolder:FindFirstChild("Chakra Sense") or pFolder:FindFirstChild("ChakraSense")
+    if not v then
+        local kids = pFolder:GetChildren()
+        for i = 1, #kids do
+            local n = string.lower(kids[i].Name):gsub("[%s_]", "")
+            if n == "chakrasense" then v = kids[i]; break end
+        end
+    end
+    csValCache[pName] = v
+    return v
+end
+
 local function scanChakra()
     local freshChakra = {}
     if S.bl_cs_en then
-        if not cdFolderCache then
-            cdFolderCache = ReplicatedStorage:FindFirstChild("Cooldowns")
-        end
-        if not settingsFolderCache then
-            settingsFolderCache = ReplicatedStorage:FindFirstChild("Settings")
-        end
-        local cdFolder = cdFolderCache
-        local settingsFolder = settingsFolderCache
         local now = os.clock()
         local serverNow = os.time()
+        local lp = Players.LocalPlayer
+        local myName = lp and lp.Name or P_myName
 
-        local candidates = {}
-        local csValByName = {}
-        local currSkillByName = {}
+        if (now - chakraSrc.at) > 3 or not chakraSrc.cd or not chakraSrc.st then
+            chakraSrc.at = now
+            chakraSrc.cd = ReplicatedStorage:FindFirstChild("Cooldowns")
+            chakraSrc.st = ReplicatedStorage:FindFirstChild("Settings")
+        end
+        local cdFolder, settingsFolder = chakraSrc.cd, chakraSrc.st
+
+        local candidates, csValByName, currSkillByName = {}, {}, {}
 
         if cdFolder then
             local cdList = cdFolder:GetChildren()
             for i = 1, #cdList do
                 local pFolder = cdList[i]
                 local pName = pFolder.Name
-                if pName ~= P_myName then
-                    local csVal = pFolder:FindFirstChild("Chakra Sense") or pFolder:FindFirstChild("ChakraSense")
+                if pName ~= myName then
+                    local csVal = findChakraVal(pFolder, pName, now)
                     if csVal then
                         candidates[pName] = true
                         csValByName[pName] = csVal
@@ -2943,11 +3003,12 @@ local function scanChakra()
             for i = 1, #setList do
                 local pFolder = setList[i]
                 local pName = pFolder.Name
-                if pName ~= P_myName then
+                if pName ~= myName then
                     local currSkill = pFolder:FindFirstChild("CurrentSkill")
                     if currSkill then
                         currSkillByName[pName] = currSkill
-                        if tostring(currSkill.Value):lower():find("chakra sense") then
+                        local okV, sv = pcall(getValue, currSkill)
+                        if okV and tostring(sv):lower():find("chakra sense", 1, true) then
                             candidates[pName] = true
                         end
                     end
@@ -2956,9 +3017,7 @@ local function scanChakra()
         end
 
         for pName, exp in pairs(chakraCastExpiresAt) do
-            if pName ~= P_myName and now < exp then
-                candidates[pName] = true
-            end
+            if pName ~= myName and now < exp then candidates[pName] = true end
         end
 
         for pName in pairs(candidates) do
@@ -2972,14 +3031,18 @@ local function scanChakra()
 
             local isCasting = false
             local currSkill = currSkillByName[pName]
-            if currSkill and tostring(currSkill.Value):lower():find("chakra sense") then
-                isCasting = true
-                chakraCastExpiresAt[pName] = now + 4.0
+            if currSkill then
+                local okV, sv = pcall(getValue, currSkill)
+                if okV and tostring(sv):lower():find("chakra sense", 1, true) then
+                    isCasting = true
+                    chakraCastExpiresAt[pName] = now + 4.0
+                end
             end
 
             local csVal = csValByName[pName]
             if csVal then
-                local cdNum = tonumber(csVal.Value) or 0
+                local okV, raw = pcall(getValue, csVal)
+                local cdNum = okV and tonumber(raw) or 0
                 local prevCd = lastChakraCdVal[pName]
                 if prevCd ~= nil then
                     if cdNum > (prevCd + 0.1) then
@@ -2993,12 +3056,13 @@ local function scanChakra()
                 lastChakraCdVal[pName] = cdNum
             end
 
-            if not isCasting and (chakraCastExpiresAt[pName] and now < chakraCastExpiresAt[pName]) then
+            if not isCasting and chakraCastExpiresAt[pName] and now < chakraCastExpiresAt[pName] then
                 isCasting = true
             end
 
             if not isCasting and char then
-                if char:FindFirstChild("ChakraSense") or (torso and torso:FindFirstChild("ChakraSense")) or (root and root:FindFirstChild("ChakraSense")) then
+                if char:FindFirstChild("ChakraSense") or (torso and torso:FindFirstChild("ChakraSense"))
+                    or (root and root:FindFirstChild("ChakraSense")) then
                     isCasting = true
                 end
             end
@@ -3007,16 +3071,10 @@ local function scanChakra()
             local myPos = (P_myPos and isValidVec3(P_myPos) and P_myPos.Magnitude > 0 and P_myPos) or lastMyPos
             if myPos and root then
                 local okP, rp = pcall(getPosOf, root)
-                if okP and isValidVec3(rp) then
-                    distStuds = math.floor((myPos - rp).Magnitude)
-                end
+                if okP and isValidVec3(rp) then distStuds = floor((myPos - rp).Magnitude) end
             end
 
-            freshChakra[#freshChakra + 1] = {
-                name = pName,
-                isCasting = isCasting,
-                dist = distStuds,
-            }
+            freshChakra[#freshChakra + 1] = { name = pName, isCasting = isCasting, dist = distStuds }
 
             if not notifiedChakraUsers[pName] then
                 notifiedChakraUsers[pName] = true
@@ -3046,6 +3104,7 @@ local function scanChakra()
             lastChakraCastState[pName] = nil
             lastChakraCdVal[pName] = nil
             chakraCastExpiresAt[pName] = nil
+            csValCache[pName] = nil
         end
     end
 
@@ -3062,6 +3121,21 @@ local function scanChakra()
         title = string.format("[Chakra Sense Radar (%d)]", n)
     end
     trackedChakraUsers, trackedChakraText, trackedChakraTitle, trackedChakraCount = freshChakra, text, title, n
+end
+
+-- Run in the executor console to see what the radar can actually see
+_G.Bloodline_ChakraDebug = function()
+    local cd = ReplicatedStorage:FindFirstChild("Cooldowns")
+    local st = ReplicatedStorage:FindFirstChild("Settings")
+    print("[CS DEBUG] Cooldowns folder:", cd ~= nil, "| Settings folder:", st ~= nil)
+    print("[CS DEBUG] Tracked users:", trackedChakraCount)
+    if cd then
+        for _, f in ipairs(cd:GetChildren()) do
+            local names = {}
+            for _, c in ipairs(f:GetChildren()) do names[#names + 1] = c.Name end
+            print("[CS DEBUG]", f.Name, "->", table.concat(names, ", "))
+        end
+    end
 end
 
 local function runScanPass()
@@ -3310,20 +3384,7 @@ local function runDebrisStep(now, doRiftScan)
                                     local delayTime, holdTime, dataPingMs, compOffset, rawNet, repOvh = BX.calculateCompensatedTiming(rawDelay, rawHold)
                                     local isAirborne = (deltaY > 7.0)
 
-                                    task.spawn(function()
-                                        if delayTime > 0 then task.wait(delayTime) end
-                                        if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
-                                        if keypress then pcall(keypress, 0x46) end
-                                        task.wait(0.08)
-                                        local rsSettings = ReplicatedStorage:FindFirstChild("Settings")
-                                        local pSet = lp and rsSettings and rsSettings:FindFirstChild(lp.Name)
-                                        local bVal = pSet and pSet:FindFirstChild("Blocking")
-                                        local isBlocking = bVal and bVal.Value or false
-                                        print(string.format("[AUTO-DEFENSE] F Pressed%s! Blocking active: %s", isAirborne and " (Airborne)" or "", tostring(isBlocking)))
-                                        task.wait(max(0.05, holdTime - 0.08))
-                                        if keyrelease then pcall(keyrelease, 0x46) end
-                                        print(string.format("[AUTO-DEFENSE] F released%s!", isAirborne and " (Airborne)" or ""))
-                                    end)
+                                    BX.pressBlock(delayTime, holdTime)
 
                                     if S.bl_autodef_notify and notify then
                                         local stateTitle = isAirborne and "AERIAL PARRY TRIGGERED" or "PARRY TRIGGERED"
@@ -3407,7 +3468,7 @@ BX.startCs = function()
                     task.wait(1.0)
                 end
             end
-            task.wait(0.08)
+            task.wait(0.15)
         end
     end)
 end
@@ -4179,13 +4240,19 @@ function BX.renderChakraHud()
 end
 
 -- ---------------- HOTBAR COOLDOWN NUMBERS ----------------
+do
 local lastHotbarScanAt = 0
 local cachedLoadoutGui, cachedMessageFrameGui = nil, nil
 local cachedSlotRefs = {}
 local activeHotbarSlotIdx = nil
 local lastHotbarCastAt = 0
+local lastHotbarSelectAt = 0
+local lastHotbarCastMode = "lmb"
+local prevMouse1Down, prevMouse2Down = false, false
+local manaHeldRecentlyAt = 0
 local seenCooldownUsedAt = {}
 local learnedVariantToSlot = {}
+local learnedSkillCastMode = {}
 
 local SKILL_VARIANT_MAP = {
     ["improved whirlwind"] = "leaf whirlwind",
@@ -4211,10 +4278,11 @@ function BX.handleHotbarInput(vk)
     local slotIdx = HOTBAR_KEY_TO_SLOT[vk]
     if slotIdx then
         activeHotbarSlotIdx = slotIdx
-        lastHotbarCastAt = os.clock()
+        lastHotbarSelectAt = os.clock()
         return
     end
     if vk == 0x01 or vk == 0x02 then
+        local clickedSlot = false
         if cachedLoadoutGui then
             local lp = Players.LocalPlayer
             local mouse = lp and lp:GetMouse()
@@ -4228,13 +4296,24 @@ function BX.handleHotbarInput(vk)
                         local okS, sz = pcall(function() return slot.AbsoluteSize end)
                         if okP and okS and pos and sz and mx >= pos.X and mx <= (pos.X + sz.X) and my >= pos.Y and my <= (pos.Y + sz.Y) then
                             activeHotbarSlotIdx = i
+                            lastHotbarSelectAt = os.clock()
+                            clickedSlot = true
                             break
                         end
                     end
                 end
             end
         end
-        lastHotbarCastAt = os.clock()
+        if not clickedSlot then
+            local nowClick = os.clock()
+            local isMana = ((type(iskeypressed) == "function") and iskeypressed(0x43)) or ((nowClick - manaHeldRecentlyAt) <= 0.25)
+            if isMana then
+                lastHotbarCastMode = (vk == 0x01) and "mana_lmb" or "mana_rmb"
+            else
+                lastHotbarCastMode = (vk == 0x01) and "lmb" or "rmb"
+            end
+            lastHotbarCastAt = nowClick
+        end
     end
 end
 
@@ -4258,6 +4337,21 @@ function BX.renderHotbarCooldowns()
     end
 
     local now = os.clock()
+    local manaDown = (type(iskeypressed) == "function") and iskeypressed(0x43) or false
+    if manaDown then
+        manaHeldRecentlyAt = now
+    end
+    local m1Down = (type(ismouse1pressed) == "function") and ismouse1pressed() or false
+    local m2Down = (type(ismouse2pressed) == "function") and ismouse2pressed() or false
+    if m1Down and not prevMouse1Down then
+        BX.handleHotbarInput(0x01)
+    end
+    if m2Down and not prevMouse2Down then
+        BX.handleHotbarInput(0x02)
+    end
+    prevMouse1Down = m1Down
+    prevMouse2Down = m2Down
+
     if (now - lastHotbarScanAt) < 0.05 then
         return true
     end
@@ -4326,10 +4420,13 @@ function BX.renderHotbarCooldowns()
                             targetIdx = slotIdxByTitle[mappedTitle]
                         end
                     end
-                    if not targetIdx then
-                        -- Dynamic learning: if this is a newly cast variant right after pressing/clicking a slot
-                        local prevSeen = seenCooldownUsedAt[sKey]
-                        if (prevSeen == nil or usedAtNum > prevSeen + 0.1) and activeHotbarSlotIdx and (now - lastHotbarCastAt) <= 3.5 then
+                    local prevSeen = seenCooldownUsedAt[sKey]
+                    local isNewCast = (prevSeen == nil or usedAtNum > prevSeen + 0.1)
+                    if isNewCast then
+                        if (now - lastHotbarCastAt) <= 3.5 and lastHotbarCastMode then
+                            learnedSkillCastMode[sKey] = lastHotbarCastMode
+                        end
+                        if not targetIdx and activeHotbarSlotIdx and ((now - lastHotbarCastAt) <= 3.5 or (now - lastHotbarSelectAt) <= 3.5) then
                             local activeTitle = slotTitleByIdx[activeHotbarSlotIdx]
                             if activeTitle and activeTitle ~= "" then
                                 learnedVariantToSlot[sKey] = activeTitle
@@ -4337,14 +4434,16 @@ function BX.renderHotbarCooldowns()
                             end
                         end
                     end
-                    if usedAtNum > 0 then
-                        seenCooldownUsedAt[sKey] = usedAtNum
-                    end
+                    seenCooldownUsedAt[sKey] = usedAtNum
                     if targetIdx then
                         if not slotCds[targetIdx] then
-                            slotCds[targetIdx] = { cdStr }
+                            slotCds[targetIdx] = { texts = { cdStr }, latestUsedAt = usedAtNum, latestMode = learnedSkillCastMode[sKey] }
                         else
-                            slotCds[targetIdx][#slotCds[targetIdx] + 1] = cdStr
+                            slotCds[targetIdx].texts[#slotCds[targetIdx].texts + 1] = cdStr
+                            if usedAtNum >= (slotCds[targetIdx].latestUsedAt or 0) then
+                                slotCds[targetIdx].latestUsedAt = usedAtNum
+                                slotCds[targetIdx].latestMode = learnedSkillCastMode[sKey]
+                            end
                         end
                     end
                 end
@@ -4355,14 +4454,21 @@ function BX.renderHotbarCooldowns()
     for i = 1, 12 do
         local entry = hotbarCdTags[i]
         local slot = cachedSlotRefs[i]
-        local cdList = slotCds[i]
-        local cdStr = cdList and table.concat(cdList, " | ") or nil
+        local cdInfo = slotCds[i]
+        local cdStr = cdInfo and table.concat(cdInfo.texts, " | ") or nil
 
         if slot and cdStr and cdStr ~= "" then
             local okP, pos = pcall(function() return slot.AbsolutePosition end)
             local okS, sz = pcall(function() return slot.AbsoluteSize end)
             if okP and okS and pos and sz and sz.X > 0 and sz.Y > 0 then
-                local targetCol = S.bl_hotbar_cd_col or Color3.fromRGB(255, 220, 90)
+                local mode = cdInfo.latestMode
+                local targetCol =
+                    (mode == "rmb" and S.bl_hotbar_cd_col_rmb)
+                    or (mode == "mana_lmb" and S.bl_hotbar_cd_col_mana_lmb)
+                    or (mode == "mana_rmb" and S.bl_hotbar_cd_col_mana_rmb)
+                    or (mode == "lmb" and S.bl_hotbar_cd_col_lmb)
+                    or S.bl_hotbar_cd_col
+                    or Color3.fromRGB(255, 220, 90)
                 local targetSize = S.bl_hotbar_cd_size or 18
                 local tx = pos.X + sz.X * 0.5
                 local ty = pos.Y + sz.Y * 0.5 - targetSize * 0.5
@@ -4394,6 +4500,7 @@ function BX.renderHotbarCooldowns()
         end
     end
     return true
+end
 end
 
 -- ---------------- BEAST TAMER EVENT ----------------
@@ -5940,6 +6047,10 @@ BX.onRender = function(now)
     rNow = now
     if not alive() then return end
 
+    if (BX.blockHeldSince or 0) > 0 and (now - BX.blockHeldSince) > 2.0 then
+        BX.releaseBlock()
+    end
+
     if ismouse1pressed then
         local isM1 = ismouse1pressed()
         if isM1 and not Card.lastM1State then
@@ -6083,49 +6194,50 @@ function BX.calculateCompensatedTiming(baseDelay, baseHold)
     return compDelay, compHold, dataPingMs, compOffset, rawNetPing, repOverhead
 end
 
+BX.blockBusy = false
+BX.blockHeldSince = 0
+
+function BX.releaseBlock()
+    if keyrelease then
+        pcall(keyrelease, 0x46)
+        pcall(keyrelease, 0x46) -- redundant on purpose
+    end
+    BX.blockBusy = false
+    BX.blockHeldSince = 0
+end
+
+-- Single guarded entry point for every F press. Release ALWAYS runs.
+function BX.pressBlock(delayTime, holdTime)
+    if BX.blockBusy then return false end
+    BX.blockBusy = true
+    local myGen = MY_GEN
+    task.spawn(function()
+        local ok, err = xpcall(function()
+            if delayTime > 0 then task.wait(delayTime) end
+            if _G.Bloodline_gen ~= myGen or not _G.Bloodline_running then return end
+            if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
+            BX.blockHeldSince = os.clock()
+            if keypress then pcall(keypress, 0x46) end
+            task.wait(max(0.05, holdTime))
+        end, errTrace)
+        BX.releaseBlock()
+        if not ok then logCrash("PressBlock", err, false) end
+    end)
+    return true
+end
+
 local testParryRunning = false
 function BX.triggerTestParry()
     if testParryRunning then return end
     testParryRunning = true
     local rawDelay = S.bl_autodef_delay or 0.80
     local rawHold = S.bl_autodef_hold or 0.20
-    local delay, hold, dataPingMs, compOffset, rawNet, repOvh = BX.calculateCompensatedTiming(rawDelay, rawHold)
-
-    print(string.format("[TEST PARRY] Hotkey triggered! Data Ping: %dms (Net: %dms + %dms rep, Comp: -%.3fs) | Delay: %.2fs -> %.2fs | Hold: %.2fs",
-        floor(dataPingMs), floor(rawNet), floor(repOvh), compOffset, rawDelay, delay, hold))
-    task.spawn(function()
-        local ok, err = xpcall(function()
-            if delay > 0 then
-                if notify then
-                    if S.bl_autodef_ping_comp and compOffset > 0 then
-                        pcall(notify, "TEST PARRY", string.format("Data Ping %dms (-%.0fms) | Delaying %.2fs...", floor(dataPingMs), compOffset * 1000, delay), max(1, delay))
-                    else
-                        pcall(notify, "TEST PARRY", string.format("Simulating attack! Delaying %.2fs...", delay), max(1, delay))
-                    end
-                end
-                task.wait(delay)
-            end
-            if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
-            if keypress then pcall(keypress, 0x46) end
-            task.wait(0.08)
-            local lp = Players.LocalPlayer
-            local rsSettings = ReplicatedStorage:FindFirstChild("Settings")
-            local pSet = lp and rsSettings and rsSettings:FindFirstChild(lp.Name)
-            local bVal = pSet and pSet:FindFirstChild("Blocking")
-            local isBlocking = bVal and bVal.Value or false
-            if notify then
-                pcall(notify, "TEST PARRY", string.format("F Pressed! Blocking Active: %s (Hold %.2fs)", tostring(isBlocking):upper(), hold), 3)
-            end
-            print(string.format("[TEST PARRY] Blocking status is: %s", tostring(isBlocking)))
-            task.wait(max(0.05, hold - 0.08))
-            if keyrelease then pcall(keyrelease, 0x46) end
-            print("[TEST PARRY] F released!")
-        end, errTrace)
-        testParryRunning = false
-        if not ok then
-            logCrash("TestParry", err, false)
-        end
-    end)
+    local delay, hold, dataPingMs = BX.calculateCompensatedTiming(rawDelay, rawHold)
+    if notify then
+        pcall(notify, "TEST PARRY", string.format("Data Ping %dms | Parry in %.2fs (hold %.2fs)", floor(dataPingMs), delay, hold), 3)
+    end
+    BX.pressBlock(delay, hold)
+    task.delay(delay + hold + 0.3, function() testParryRunning = false end)
 end
 
 _G.Bloodline_TestParry = function()
