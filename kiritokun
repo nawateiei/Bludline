@@ -1,0 +1,181 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local LifeSkillRequest = Remotes:WaitForChild("LifeSkillRequest")
+
+local FishingGui = PlayerGui:WaitForChild("Fishing")
+local ReelBar = FishingGui:WaitForChild("ReelBar")
+local Track = ReelBar:WaitForChild("Track")
+local Box = Track:WaitForChild("Box")
+local Marker = Track:WaitForChild("Marker")
+local ProgressLabel = ReelBar:WaitForChild("Line"):WaitForChild("Sub")
+
+local FishingBite = PlayerGui:WaitForChild("FishingBite")
+local BiteMark = FishingBite:WaitForChild("Mark")
+
+local state = "idle" -- "idle" | "charging" | "waiting" | "hooking" | "hooked" | "cooldown"
+local stateAt = tick()
+local gcCache = nil
+local gcStatus = "Scanning GC..."
+
+task.spawn(function()
+    local cache = getgc({ "slip", "tension" })
+    gcCache = cache
+    gcStatus = "GC Ready (" .. tostring(#cache) .. ")"
+end)
+
+-- UI Binding
+UI.AddTab("Auto Fish", function(tab)
+    local main = tab:Section("Auto Fish", "Left")
+    main:Toggle("af_enabled", "Enabled", false)
+    local kb = main:Keybind("af_kb", 0x46, "toggle") -- F key
+    kb:AddToHotkey("Auto Fish", "af_enabled")
+
+    main:Text("Status: " .. state .. " | " .. gcStatus)
+    main:Toggle("af_autocast", "Auto Cast", true)
+    main:Toggle("af_autohook", "Auto Hook", true)
+    main:Toggle("af_autoreel", "Auto Reel", true)
+    main:Toggle("af_godreel", "100% Winrate (No Slip/Snap)", true)
+    main:Tip("Sets Reel slip=0 & tension=0 via GC so you cannot lose")
+    main:Combo("af_hookmode", "Hook Method", { "Remote (Fast)", "Mouse Click" }, 0)
+
+    local tuning = tab:Section("Tuning", "Right")
+    tuning:SliderFloat("af_charge", "Cast Charge (s)", 0.20, 1.00, 0.75, "%.2f")
+    tuning:SliderFloat("af_hookdelay", "Hook Delay (s)", 0.00, 0.50, 0.05, "%.2f")
+    tuning:SliderFloat("af_recast", "Recast Delay (s)", 0.30, 3.00, 0.90, "%.2f")
+    tuning:SliderInt("af_deadzone", "Reel Deadzone (px)", 0, 40, 4)
+    tuning:SliderFloat("af_lookahead", "Reel Lookahead (s)", 0.00, 0.20, 0.07, "%.2f")
+    tuning:Tip("Predicts fish & box movement to catch fast darts")
+end)
+
+local lastMarkerX = Marker.AbsolutePosition.X
+local lastBoxX = Box.AbsolutePosition.X
+local lastBiteSize = BiteMark.AbsoluteSize
+local lastLoopAt = tick()
+local lastMoveAt = 0
+local holdingMouse = false
+
+local function setMouse(down)
+    if down and not holdingMouse then
+        mouse1press()
+        holdingMouse = true
+    elseif not down and holdingMouse then
+        mouse1release()
+        holdingMouse = false
+    end
+end
+
+while true do
+    local now = tick()
+    local dt = math.max(now - lastLoopAt, 0.001)
+    lastLoopAt = now
+
+    if UI.GetValue("af_enabled") and isrbxactive() then
+        local curMarkerX = Marker.AbsolutePosition.X
+        local curBoxX = Box.AbsolutePosition.X
+        local curBiteSize = BiteMark.AbsoluteSize
+
+        local markerVel = (curMarkerX - lastMarkerX) / dt
+        local boxVel = (curBoxX - lastBoxX) / dt
+
+        -- 1. Detect active ReelBar minigame by UI movement
+        local uiMoved = math.abs(curMarkerX - lastMarkerX) > 0.05 or math.abs(curBoxX - lastBoxX) > 0.05
+        if uiMoved then
+            lastMoveAt = now
+            if state ~= "hooked" then
+                state = "hooked"
+                stateAt = now
+            end
+        end
+        lastMarkerX = curMarkerX
+        lastBoxX = curBoxX
+
+        -- 2. Detect "!" bite animation via BiteMark.AbsoluteSize changing
+        local biteAnimated = math.abs(curBiteSize.X - lastBiteSize.X) > 0.01
+            or math.abs(curBiteSize.Y - lastBiteSize.Y) > 0.01
+        lastBiteSize = curBiteSize
+
+        if state == "hooked" then
+            if gcCache and UI.GetValue("af_godreel") then
+                applygc(gcCache, { slip = 0, tension = 0 })
+            end
+
+            if UI.GetValue("af_autoreel") then
+                local lookahead = UI.GetValue("af_lookahead")
+                local markerCenter = curMarkerX + (Marker.AbsoluteSize.X * 0.5) + (markerVel * lookahead)
+                local boxCenter = curBoxX + (Box.AbsoluteSize.X * 0.5) + (boxVel * lookahead)
+                local deadzone = UI.GetValue("af_deadzone")
+
+                if markerCenter > boxCenter + deadzone then
+                    setMouse(true)
+                elseif markerCenter < boxCenter - deadzone then
+                    setMouse(false)
+                end
+            end
+
+            local progText = ProgressLabel.Text
+            if (now - lastMoveAt > 0.45) or progText == "100%" or progText == "0%" then
+                setMouse(false)
+                state = "cooldown"
+                stateAt = now
+            end
+
+        elseif (state == "waiting" or state == "idle") and UI.GetValue("af_autohook") and biteAnimated then
+            local delay = UI.GetValue("af_hookdelay")
+            if delay > 0 then
+                task.wait(delay)
+            end
+            if UI.GetValue("af_hookmode") == 0 then
+                LifeSkillRequest:FireServer("Hook")
+            else
+                mouse1click()
+            end
+            state = "hooking"
+            stateAt = tick()
+
+        elseif state == "hooking" then
+            -- Wait for ReelBar to appear; recover if hook missed
+            if now - stateAt > 1.5 then
+                state = "waiting"
+                stateAt = now
+            end
+
+        elseif state == "idle" then
+            if UI.GetValue("af_autocast") then
+                setMouse(true)
+                state = "charging"
+                stateAt = now
+            end
+
+        elseif state == "charging" then
+            if now - stateAt >= UI.GetValue("af_charge") then
+                setMouse(false)
+                state = "waiting"
+                stateAt = now
+            end
+
+        elseif state == "waiting" then
+            if now - stateAt > 25 then
+                state = "idle"
+                stateAt = now
+            end
+
+        elseif state == "cooldown" then
+            if now - stateAt >= UI.GetValue("af_recast") then
+                state = "idle"
+                stateAt = now
+            end
+        end
+    else
+        setMouse(false)
+        if state ~= "idle" then
+            state = "idle"
+            stateAt = tick()
+        end
+    end
+
+    task.wait(0.015)
+end
