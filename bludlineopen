@@ -2464,7 +2464,7 @@ local function isEventPortal(name)
     if type(name) ~= "string" or #name == 0 then return false end
     local l = name:lower()
     if l:find("unstable rift") or l:find("celestialportal") then return false end
-    local hasEvent = (l:find("infernal") ~= nil or l:find("vampiric") ~= nil or l:find("icy") ~= nil or l:find("frost") ~= nil or l:find("xmas") ~= nil or l:find("winter") ~= nil)
+    local hasEvent = (l:find("infernal") ~= nil or l:find("vampiric") ~= nil or l:find("icy") ~= nil or l:find("ice") ~= nil or l:find("frost") ~= nil or l:find("xmas") ~= nil or l:find("winter") ~= nil)
     if hasEvent and (l:find("sasuke") ~= nil or l:find("portal") ~= nil or l:find("rift") ~= nil) then
         return true
     end
@@ -2498,7 +2498,7 @@ local function processRift(rift)
     local okA, addr = pcall(getAddr, rift)
     addr = (okA and addr) or tostring(p)
     local lName = rName:lower()
-    local isIcy = (lName:find("icy") ~= nil or lName:find("frost") ~= nil or lName:find("xmas") ~= nil or lName:find("winter") ~= nil)
+    local isIcy = (lName:find("icy") ~= nil or lName:find("ice") ~= nil or lName:find("frost") ~= nil or lName:find("xmas") ~= nil or lName:find("winter") ~= nil)
     local isSasuke = (lName:find("sasuke") ~= nil or lName:find("infernal") ~= nil or lName:find("vampiric") ~= nil or isIcy)
 
     P_freshRifts[#P_freshRifts + 1] = {
