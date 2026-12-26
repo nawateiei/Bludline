@@ -299,6 +299,8 @@ local KNOWN_ITEMS = {
     ["Seaweed"]                = true,
     ["Gloweed"]                = true,
     ["Glowweed"]               = true,
+    ["Candy"]                  = true,
+    ["Candy Cane"]             = true,
     ["Ring of Favor"]          = true,
     ["Ring of Vitality"]       = true,
     ["Ring of Nourishment"]    = true,
@@ -467,6 +469,7 @@ local S = {
     bl_corrupt_dist = true,
     bl_corrupt_dest = true,
     bl_ev_pumpkin = true,
+    bl_ev_present = true,
 
     bl_trap_en = true,
     bl_trap_spikes = true,
@@ -487,9 +490,12 @@ local S = {
     bl_rift_dist = true,
     bl_rift_trc = false,
     bl_rift_notify = true,
+    bl_sniff_key = 0x77,
+    bl_sniff_auto = false,
 
     bl_esp_fps = 90,
     bl_fps_snap = true,
+    bl_no_snow = true,
 
     bl_npc_en = false,
     bl_npc_box = false,
@@ -528,6 +534,7 @@ local S = {
     f_bells = false,
     f_seaweed = false,
     f_gloweed = false,
+    f_candy = true,
     f_other = true,
 
     bl_combat_dist = 400,
@@ -674,6 +681,7 @@ if ok_jdui and res_jdui then
     islCorrupt:AddToggle({ Title = "Show Distance", Flag = "bl_corrupt_dist", Default = true, Callback = function(v) S.bl_corrupt_dist = v; settingsVersion = settingsVersion + 1 end })
     islCorrupt:AddToggle({ Title = "Hide If Destroyed", Flag = "bl_corrupt_dest", Default = true, Callback = function(v) S.bl_corrupt_dest = v; settingsVersion = settingsVersion + 1 end })
     islCorrupt:AddToggle({ Title = "Pumpkin Point Notify", Flag = "bl_ev_pumpkin", Default = true, Callback = function(v) S.bl_ev_pumpkin = v; settingsVersion = settingsVersion + 1 end })
+    islCorrupt:AddToggle({ Title = "Present Point Notify", Flag = "bl_ev_present", Default = true, Callback = function(v) S.bl_ev_present = v; settingsVersion = settingsVersion + 1 end })
 
     local islTrap = tabWorld:AddIsland({ Title = "Dungeon Traps & Hazards" })
     islTrap:AddToggle({ Title = "Trap ESP Enabled", Flag = "bl_trap_en", Default = true, Callback = function(v) S.bl_trap_en = v; settingsVersion = settingsVersion + 1 end })
@@ -715,6 +723,33 @@ if ok_jdui and res_jdui then
     islRift:AddToggle({ Title = "Show Distance", Flag = "bl_rift_dist", Default = true, Callback = function(v) S.bl_rift_dist = v; settingsVersion = settingsVersion + 1 end })
     islRift:AddToggle({ Title = "Directional Tracer", Flag = "bl_rift_trc", Default = false, Callback = function(v) S.bl_rift_trc = v; settingsVersion = settingsVersion + 1 end })
     islRift:AddToggle({ Title = "Spawn Alert Notify", Flag = "bl_rift_notify", Default = true, Callback = function(v) S.bl_rift_notify = v; settingsVersion = settingsVersion + 1 end })
+    islRift:AddButton({
+        Title = "Snapshot Nearby Events/Portals",
+        Description = "Saves & copies all non-prop objects within 220m",
+        Callback = function()
+            if BX.snapshotNearbyEvents then pcall(BX.snapshotNearbyEvents) end
+        end
+    })
+    islRift:AddKeybind({
+        Title = "Event Snapshot Hotkey",
+        Description = "Press in-game when you see a portal or event point",
+        Flag = "bl_sniff_key",
+        Default = 0x77,
+        Callback = function(k)
+            S.bl_sniff_key = tonumber(k) or 0x77
+            settingsVersion = settingsVersion + 1
+        end
+    })
+    islRift:AddToggle({
+        Title = "Auto-Log New Nearby Spawns",
+        Description = "Watches Workspace/Rifts/Debris and logs new spawns",
+        Flag = "bl_sniff_auto",
+        Default = false,
+        Callback = function(v)
+            S.bl_sniff_auto = v
+            settingsVersion = settingsVersion + 1
+        end
+    })
 
     local islNpc = tabWorld:AddIsland({ Title = "Town & Friendly NPCs" })
     islNpc:AddToggle({ Title = "NPCs Enabled", Flag = "bl_npc_en", Default = false, Callback = function(v) S.bl_npc_en = v; settingsVersion = settingsVersion + 1 end })
@@ -751,6 +786,17 @@ if ok_jdui and res_jdui then
             settingsVersion = settingsVersion + 1
         end
     })
+    islPerf:AddToggle({
+        Title = "Remove Screen Snowflakes",
+        Description = "Hides snowstorm screen overlay across all biomes & regions",
+        Flag = "bl_no_snow",
+        Default = true,
+        Callback = function(v)
+            S.bl_no_snow = v
+            settingsVersion = settingsVersion + 1
+            if BX.removeSnowflakes then pcall(BX.removeSnowflakes, v) end
+        end
+    })
 
     -- ================= TAB 2: Items & Radar =================
     local tabItems = ui:AddTab({ Title = "Items & Radar", Icon = "spark" })
@@ -783,6 +829,7 @@ if ok_jdui and res_jdui then
     islDrops:AddToggle({ Title = "Bells (Sealing / Training)", Flag = "f_bells", Default = false, Callback = function(v) S.f_bells = v; settingsVersion = settingsVersion + 1 end })
     islDrops:AddToggle({ Title = "Seaweed", Flag = "f_seaweed", Default = false, Callback = function(v) S.f_seaweed = v; settingsVersion = settingsVersion + 1 end })
     islDrops:AddToggle({ Title = "Gloweed", Flag = "f_gloweed", Default = false, Callback = function(v) S.f_gloweed = v; settingsVersion = settingsVersion + 1 end })
+    islDrops:AddToggle({ Title = "Candy / Candy Cane", Flag = "f_candy", Default = true, Callback = function(v) S.f_candy = v; settingsVersion = settingsVersion + 1 end })
     islDrops:AddToggle({ Title = "Other Drops", Flag = "f_other", Default = true, Callback = function(v) S.f_other = v; settingsVersion = settingsVersion + 1 end })
 
     -- ================= TAB 3: Combat Assists =================
@@ -1744,6 +1791,7 @@ local lastChakraCastState = {}
 local notifiedBeastTamer  = {}
 local notifiedPumpkin     = {}
 local notifiedRifts       = {}
+BX.notifiedPresent        = {}
 
 local mobCands   = {}
 local mobAux     = {}
@@ -2358,6 +2406,7 @@ local function itemSettingKey(name, rareInfo)
     if name:find("Bells") then return "f_bells" end
     if name:find("Gloweed") or name:find("Glowweed") then return "f_gloweed" end
     if name:find("Seaweed") or name:find("Weed") then return "f_seaweed" end
+    if name:find("Candy") then return "f_candy" end
     if COMMON_FRUITS[name] then return "f_common_fruit" end
     return "f_other"
 end
@@ -2382,6 +2431,7 @@ local P_now, P_myPos, P_myName = 0, Vector3.new(0, 0, 0), ""
 local P_playerNames, P_playerChars = {}, {}
 local P_freshCands, P_freshMobs, P_freshNPCs, P_freshCorrupt, P_freshRifts, P_freshItems, P_freshTraps = {}, {}, {}, {}, {}, {}, {}
 local P_liveItemAddrs, P_liveBeastKeys, P_livePumpkinKeys, P_liveRiftAddrs = {}, {}, {}, {}
+BX.livePresentKeys = {}
 local P_freshBeastTamer = nil
 local P_freshHyugaVoid = nil
 local P_needMobs = false
@@ -2413,8 +2463,8 @@ end
 local function isEventPortal(name)
     if type(name) ~= "string" or #name == 0 then return false end
     local l = name:lower()
-    if l:find("unstable rift") then return false end
-    local hasEvent = (l:find("infernal") ~= nil or l:find("vampiric") ~= nil)
+    if l:find("unstable rift") or l:find("celestialportal") then return false end
+    local hasEvent = (l:find("infernal") ~= nil or l:find("vampiric") ~= nil or l:find("icy") ~= nil or l:find("frost") ~= nil or l:find("xmas") ~= nil or l:find("winter") ~= nil)
     if hasEvent and (l:find("sasuke") ~= nil or l:find("portal") ~= nil or l:find("rift") ~= nil) then
         return true
     end
@@ -2448,7 +2498,8 @@ local function processRift(rift)
     local okA, addr = pcall(getAddr, rift)
     addr = (okA and addr) or tostring(p)
     local lName = rName:lower()
-    local isSasuke = (lName:find("sasuke") ~= nil or lName:find("infernal") ~= nil or lName:find("vampiric") ~= nil)
+    local isIcy = (lName:find("icy") ~= nil or lName:find("frost") ~= nil or lName:find("xmas") ~= nil or lName:find("winter") ~= nil)
+    local isSasuke = (lName:find("sasuke") ~= nil or lName:find("infernal") ~= nil or lName:find("vampiric") ~= nil or isIcy)
 
     P_freshRifts[#P_freshRifts + 1] = {
         inst = rift,
@@ -2457,6 +2508,7 @@ local function processRift(rift)
         name = rName,
         addr = addr,
         isSasuke = isSasuke,
+        isIcy = isIcy,
     }
     P_liveRiftAddrs[addr] = true
     if not notifiedRifts[addr] then
@@ -2514,7 +2566,7 @@ local function processTrap(obj, kind)
     elseif kind == "FakeFloor" then
         local okC, cls = pcall(getClass, obj)
         local bp = (okC and (cls == "Part" or cls == "MeshPart" or cls == "WedgePart")) and obj
-            or (obj:FindFirstChildOfClass("Part") or obj:FindFirstChildOfClass("MeshPart"))
+            or (obj:FindFirstChildOfClass("Part" or "MeshPart") or obj:FindFirstChildOfClass("Part") or obj:FindFirstChildOfClass("MeshPart"))
         if bp then
             p = bp.Position
             local cf = bp.CFrame
@@ -2767,22 +2819,26 @@ local function processObject(obj, didYield)
         return
     end
 
-    -- Corrupted Point / Pumpkin Point
+    -- Corrupted Point / Pumpkin Point / Present Point
     local isCorruptCandidate = isModel and (
-        objName == "CorruptedPoint" or objName == "PumpkinPoint"
-        or string.find(objName, "Pumpkin", 1, true) ~= nil
-        or string.find(objName, "Corrupt", 1, true) ~= nil
+        objName == "CorruptedPoint" or objName == "PumpkinPoint" or objName == "PresentPoint"
+        or ((string.find(objName, "Pumpkin", 1, true) ~= nil or string.find(objName, "Present", 1, true) ~= nil or string.find(objName, "Corrupt", 1, true) ~= nil)
+            and string.find(objName, "Spawn", 1, true) == nil)
     )
     if isCorruptCandidate then
         local dest = obj:FindFirstChild("Destroyed")
+        local hpVal = obj:FindFirstChild("Health")
         local isDestroyed = dest and dest.Value == true
         if not (S.bl_corrupt_dest and isDestroyed) then
-            local main = obj:FindFirstChild("Main") or obj:FindFirstChild("InnerPool") or obj:FindFirstChildOfClass("Part") or obj:FindFirstChildOfClass("MeshPart")
+            local main = obj:FindFirstChild("Main") or obj:FindFirstChild("InnerPool")
+            if not main and (hpVal ~= nil or dest ~= nil) then
+                main = obj:FindFirstChildOfClass("Part") or obj:FindFirstChildOfClass("MeshPart")
+            end
             if main then
                 local okP, p = pcall(getPosOf, main)
                 if okP and isValidVec3(p) then
                     local isPumpkin = (string.find(objName, "Pumpkin", 1, true) ~= nil)
-                    local hpVal = obj:FindFirstChild("Health")
+                    local isPresent = (string.find(objName, "Present", 1, true) ~= nil)
                     local hpNum = nil
                     if hpVal then
                         local okHV, hv = pcall(getValue, hpVal)
@@ -2795,8 +2851,9 @@ local function processObject(obj, didYield)
                         pos = p,
                         isDestroyed = isDestroyed,
                         dist = (P_myPos - p).Magnitude,
-                        name = isPumpkin and "Pumpkin Point" or "Corrupted Point",
+                        name = isPresent and "Present Point" or (isPumpkin and "Pumpkin Point" or "Corrupted Point"),
                         isPumpkin = isPumpkin,
+                        isPresent = isPresent,
                     }
                     if isPumpkin then
                         P_livePumpkinKeys[addr] = true
@@ -2804,6 +2861,14 @@ local function processObject(obj, didYield)
                             notifiedPumpkin[addr] = true
                             if S.bl_ev_pumpkin then
                                 pcall(notify, "EVENT ALERT!", string.format("Pumpkin Point! [%dm away]", floor((P_myPos - p).Magnitude)), 8)
+                            end
+                        end
+                    elseif isPresent then
+                        BX.livePresentKeys[addr] = true
+                        if not BX.notifiedPresent[addr] then
+                            BX.notifiedPresent[addr] = true
+                            if S.bl_ev_present then
+                                pcall(notify, "EVENT ALERT!", string.format("Present Point! [%dm away]", floor((P_myPos - p).Magnitude)), 8)
                             end
                         end
                     end
@@ -3167,6 +3232,7 @@ local function runScanPass()
     P_freshCands, P_freshMobs, P_freshNPCs, P_freshCorrupt, P_freshRifts, P_freshItems, P_freshTraps = {}, {}, {}, {}, {}, {}, {}
     table.clear(seenTraps)
     P_liveItemAddrs, P_liveBeastKeys, P_livePumpkinKeys, P_liveRiftAddrs = {}, {}, {}, {}
+    table.clear(BX.livePresentKeys)
     P_freshBeastTamer = nil
     P_freshHyugaVoid = nil
 
@@ -3256,6 +3322,9 @@ local function runScanPass()
     end
     for k in pairs(notifiedPumpkin) do
         if not P_livePumpkinKeys[k] then notifiedPumpkin[k] = nil end
+    end
+    for k in pairs(BX.notifiedPresent) do
+        if not BX.livePresentKeys[k] then BX.notifiedPresent[k] = nil end
     end
     for k in pairs(notifiedRifts) do
         if not P_liveRiftAddrs[k] then notifiedRifts[k] = nil end
@@ -3705,7 +3774,7 @@ local function drawCorruptEntity(e, c)
     if S.bl_corrupt_box then
         place(e, "box", boxX, boxY)
         sizeIt(e, "box", w, h)
-        local boxCol = c.isPumpkin and BX.RGB(255, 140, 0) or (S.bl_corrupt_col or COL_PURPLE)
+        local boxCol = c.isPresent and BX.RGB(0, 225, 255) or (c.isPumpkin and BX.RGB(255, 140, 0) or (S.bl_corrupt_col or COL_PURPLE))
         if e.boxColS ~= boxCol then e.box.Color = boxCol; e.boxColS = boxCol end
         setVis(e, "box", true)
     else
@@ -3717,7 +3786,7 @@ local function drawCorruptEntity(e, c)
         if e.owner ~= c then e.owner = c; e.textAt = 0 end
         if rNow - e.textAt >= TEXT_INTERVAL then
             e.textAt = rNow
-            local pointName = c.name or (c.isPumpkin and "Pumpkin Point" or "Corrupted Point")
+            local pointName = c.name or (c.isPresent and "Present Point" or (c.isPumpkin and "Pumpkin Point" or "Corrupted Point"))
             local label = showName and pointName or ""
             if showHp then
                 local curHp = nil
@@ -3744,7 +3813,7 @@ local function drawCorruptEntity(e, c)
                 e.lastText = label
             end
         end
-        local tagCol = c.isPumpkin and BX.RGB(255, 200, 80) or COL_PURP_TXT
+        local tagCol = c.isPresent and BX.RGB(140, 245, 255) or (c.isPumpkin and BX.RGB(255, 200, 80) or COL_PURP_TXT)
         if e.tagColS ~= tagCol then e.tag.Color = tagCol; e.tagColS = tagCol end
         place(e, "tag", floor(sp.X), boxY - 16)
         setVis(e, "tag", true)
@@ -3796,7 +3865,10 @@ local function drawRiftEntity(e, r)
 
     local riftCol = S.bl_rift_col or BX.RGB(255, 60, 20)
     local tagCol  = BX.RGB(255, 195, 60)
-    if r.isSasuke then
+    if r.isIcy then
+        riftCol = BX.RGB(40, 210, 255)
+        tagCol  = BX.RGB(150, 240, 255)
+    elseif r.isSasuke then
         riftCol = BX.RGB(255, 35, 15)
         tagCol  = BX.RGB(255, 215, 0)
     end
@@ -6077,6 +6149,17 @@ BX.onRender = function(now)
             end
             Card.lastTestKeyState = isTestDown
         end
+
+        local sniffKey = tonumber(S.bl_sniff_key) or 0x77
+        if sniffKey and sniffKey > 0 then
+            local isSniffDown = iskeypressed(sniffKey)
+            if isSniffDown and not Card.lastSniffKeyState then
+                if not (ui and ui.Alive and (ui.IsOpen == true or (type(ui.IsOpen) == "function" and ui:IsOpen()))) then
+                    if BX.snapshotNearbyEvents then pcall(BX.snapshotNearbyEvents) end
+                end
+            end
+            Card.lastSniffKeyState = isSniffDown
+        end
     end
 
     _G.Bloodline_renderFrameCount = _G.Bloodline_renderFrameCount + 1
@@ -6244,6 +6327,340 @@ _G.Bloodline_TestParry = function()
     BX.triggerTestParry()
     return "Test parry executed."
 end
+
+-- ============================================================
+--  SCREEN SNOWFLAKE REMOVER (Biome & Region Persistent)
+-- ============================================================
+local cachedEffectsGui = nil
+local cachedStarterEffects = nil
+
+local function suppressSnowGuiObject(obj, shouldHide)
+    if not obj then return end
+    local okA, addr = pcall(getAddr, obj)
+    if not okA or not addr or addr == 0 then return end
+    if type(memory_read) ~= "function" or type(memory_write) ~= "function" then return end
+
+    if shouldHide then
+        local okV, visByte = pcall(memory_read, "byte", addr + 0x345)
+        if okV and visByte ~= 0 then
+            pcall(memory_write, "byte", addr + 0x345, 0)
+        end
+        local okT1, t1 = pcall(memory_read, "float", addr + 0x7D4)
+        if okT1 and type(t1) == "number" and t1 < 0.999 then
+            pcall(memory_write, "float", addr + 0x7D4, 1.0)
+        end
+        local okT2, t2 = pcall(memory_read, "float", addr + 0x7E0)
+        if okT2 and type(t2) == "number" and t2 < 0.999 then
+            pcall(memory_write, "float", addr + 0x7E0, 1.0)
+        end
+    else
+        local okV, visByte = pcall(memory_read, "byte", addr + 0x345)
+        if okV and visByte == 0 then
+            pcall(memory_write, "byte", addr + 0x345, 1)
+        end
+    end
+end
+
+function BX.removeSnowflakes(forceState)
+    local shouldHide = (forceState ~= nil) and forceState or (S.bl_no_snow == true)
+
+    local lp = Players.LocalPlayer
+    local pg = lp and lp:FindFirstChild("PlayerGui")
+    if pg then
+        if not cachedEffectsGui or not cachedEffectsGui.Parent then
+            cachedEffectsGui = pg:FindFirstChild("EffectsGui")
+        end
+        local eg = cachedEffectsGui
+        if eg then
+            local snow = eg:FindFirstChild("Snowstorm")
+            if snow then
+                suppressSnowGuiObject(snow, shouldHide)
+            end
+            local kids = eg:GetChildren()
+            for i = 1, #kids do
+                local ch = kids[i]
+                if ch and ch ~= snow then
+                    local okN, n = pcall(getName, ch)
+                    if okN and type(n) == "string" then
+                        local nl = n:lower()
+                        if nl:find("snow", 1, true) or nl:find("flake", 1, true) then
+                            suppressSnowGuiObject(ch, shouldHide)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if not cachedStarterEffects then
+        local sg = game:GetService("StarterGui")
+        cachedStarterEffects = sg and sg:FindFirstChild("EffectsGui")
+    end
+    if cachedStarterEffects then
+        local sSnow = cachedStarterEffects:FindFirstChild("Snowstorm")
+        if sSnow then
+            suppressSnowGuiObject(sSnow, shouldHide)
+        end
+    end
+end
+
+local snowTok = 0
+BX.startSnowRemover = function()
+    snowTok = snowTok + 1
+    local myTok = snowTok
+    task.spawn(function()
+        while _G.Bloodline_running and _G.Bloodline_gen == MY_GEN and snowTok == myTok do
+            if S.bl_no_snow and alive() then
+                pcall(BX.removeSnowflakes, true)
+            end
+            task.wait(0.15)
+        end
+    end)
+end
+BX.startSnowRemover()
+
+-- ============================================================
+--  EVENT PORTAL / CORRUPT POINT SNAPSHOT & SPAWN SNIFFER
+-- ============================================================
+local SNIFF_IGNORE_EXACT = {
+    ["Part"] = true, ["Model"] = true, ["Grass"] = true, ["Soil"] = true,
+    ["RainParts"] = true, ["BushModel"] = true, ["Branch"] = true,
+    ["TreeTrunk"] = true, ["SnowflakeWallProp"] = true, ["Camera"] = true,
+    ["Terrain"] = true, ["Debris"] = true, ["Rifts"] = true,
+}
+
+local function isSniffIgnoredName(n)
+    if type(n) ~= "string" or n == "" then return true end
+    if SNIFF_IGNORE_EXACT[n] or STATIC_PROP_NAMES[n] then return true end
+    if n:sub(1, 4) == "Tree" or n:sub(1, 6) == "rfPart" or n:sub(1, 13) == "BloodSplatter" then
+        return true
+    end
+    return false
+end
+
+local function describeSniffObject(obj, myPos, sourceTag)
+    local okN, name = pcall(getName, obj)
+    local okC, cls  = pcall(getClass, obj)
+    if not okN or not okC or isSniffIgnoredName(name) then return nil end
+
+    local pos = nil
+    local szStr = ""
+    if cls == "Part" or cls == "MeshPart" or cls == "WedgePart" or cls == "UnionOperation" then
+        local okP, p = pcall(getPosOf, obj)
+        if okP and isValidVec3(p) then pos = p end
+        local okS, s = pcall(getSizeOf, obj)
+        if okS and isValidVec3(s) then
+            szStr = string.format(" sz=(%.1f,%.1f,%.1f)", s.X, s.Y, s.Z)
+        end
+    elseif cls == "Model" then
+        local bp = obj.PrimaryPart or obj:FindFirstChild("Main") or obj:FindFirstChild("HumanoidRootPart")
+            or obj:FindFirstChildOfClass("Part") or obj:FindFirstChildOfClass("MeshPart")
+        if bp then
+            local okP, p = pcall(getPosOf, bp)
+            if okP and isValidVec3(p) then pos = p end
+            local okS, s = pcall(getSizeOf, bp)
+            if okS and isValidVec3(s) then
+                szStr = string.format(" sz=(%.1f,%.1f,%.1f)", s.X, s.Y, s.Z)
+            end
+        end
+    end
+
+    local dist = (pos and myPos) and (pos - myPos).Magnitude or 999999
+    local kids = {}
+    local okK, kList = pcall(function() return obj:GetChildren() end)
+    if okK and kList then
+        for i = 1, math.min(#kList, 10) do
+            local k = kList[i]
+            local kn = tostring(k.Name or "")
+            local kc = tostring(k.ClassName or "")
+            kids[#kids + 1] = kn .. "(" .. kc .. ")"
+        end
+    end
+    local attrList = {}
+    local okAt, attrs = pcall(function() return obj:GetAttributes() end)
+    if okAt and type(attrs) == "table" then
+        for k, v in pairs(attrs) do
+            attrList[#attrList + 1] = tostring(k) .. "=" .. tostring(v)
+        end
+    end
+
+    local posStr = pos and string.format("(%.1f,%.1f,%.1f)", pos.X, pos.Y, pos.Z) or "(no-pos)"
+    local attrStr = (#attrList > 0) and (" attrs=[" .. table.concat(attrList, ",") .. "]") or ""
+    local kidStr = (#kids > 0) and (" kids=[" .. table.concat(kids, ",") .. "]") or ""
+    return {
+        dist = dist,
+        line = string.format("[%s][%.1fm] %s (%s) pos=%s%s%s%s",
+            sourceTag, dist, name, cls, posStr, szStr, kidStr, attrStr)
+    }
+end
+
+local snapshotRunning = false
+function BX.snapshotNearbyEvents()
+    if snapshotRunning then return end
+    snapshotRunning = true
+    task.spawn(function()
+        local ok, err = xpcall(function()
+            local lp = Players.LocalPlayer
+            local char = lp and lp.Character
+            local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"))
+            local myPos = (hrp and hrp.Position) or lastMyPos or Vector3.new(0, 0, 0)
+
+            local results = {}
+            local wsKids = Workspace:GetChildren()
+            for i = 1, #wsKids do
+                local c = wsKids[i]
+                if c and c ~= char then
+                    local okN, n = pcall(getName, c)
+                    local okC, cls = pcall(getClass, c)
+                    if okN and okC then
+                        if cls == "Folder" then
+                            local nl = n:lower()
+                            if n == "Rifts" or nl:find("event") or nl:find("portal") or nl:find("xmas") or nl:find("frost") then
+                                local subKids = c:GetChildren()
+                                for j = 1, #subKids do
+                                    local info = describeSniffObject(subKids[j], myPos, "WS." .. n)
+                                    if info then results[#results + 1] = info end
+                                end
+                            end
+                        else
+                            local info = describeSniffObject(c, myPos, "WS")
+                            if info and info.dist <= 220 then
+                                results[#results + 1] = info
+                            end
+                        end
+                    end
+                end
+            end
+
+            local deb = Workspace:FindFirstChild("Debris")
+            if deb then
+                local dk = deb:GetChildren()
+                local startIdx = math.max(1, #dk - 250)
+                for i = #dk, startIdx, -1 do
+                    local info = describeSniffObject(dk[i], myPos, "Debris")
+                    if info and info.dist <= 220 then
+                        results[#results + 1] = info
+                    end
+                end
+            end
+
+            table.sort(results, function(a, b) return a.dist < b.dist end)
+            local lines = {
+                string.format("=== EVENT SNAPSHOT @ %s | MyPos=(%.1f,%.1f,%.1f) ===",
+                    os.date("%H:%M:%S"), myPos.X, myPos.Y, myPos.Z)
+            }
+            for i = 1, math.min(#results, 40) do
+                lines[#lines + 1] = results[i].line
+            end
+            local report = table.concat(lines, "\n") .. "\n"
+
+            pcall(function()
+                if appendfile then appendfile("bloodline_event_dump.txt", report .. "\n")
+                elseif writefile then writefile("bloodline_event_dump.txt", report .. "\n") end
+            end)
+            if type(setclipboard) == "function" then
+                pcall(setclipboard, report)
+            end
+            print(report)
+            if notify then
+                pcall(notify, "EVENT SNAPSHOT", string.format("Saved %d objects to clipboard & bloodline_event_dump.txt", math.min(#results, 40)), 4)
+            end
+        end, errTrace)
+        if not ok then logCrash("EventSnapshot", err, false) end
+        snapshotRunning = false
+    end)
+end
+
+local sniffTok = 0
+BX.startEventSniffer = function()
+    sniffTok = sniffTok + 1
+    local myTok = sniffTok
+    task.spawn(function()
+        local baseline = nil
+        local function seedContainer(container, map)
+            if not container then return end
+            local kids = container:GetChildren()
+            for i = 1, #kids do
+                local okA, a = pcall(getAddr, kids[i])
+                if okA and a then map[a] = true end
+            end
+        end
+
+        while _G.Bloodline_running and _G.Bloodline_gen == MY_GEN and sniffTok == myTok do
+            if S.bl_sniff_auto and alive() then
+                local lp = Players.LocalPlayer
+                local char = lp and lp.Character
+                local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"))
+                local myPos = (hrp and hrp.Position) or lastMyPos
+
+                if not baseline then
+                    baseline = {}
+                    seedContainer(Workspace, baseline)
+                    seedContainer(Workspace:FindFirstChild("Rifts"), baseline)
+                    local deb = Workspace:FindFirstChild("Debris")
+                    if deb then seedContainer(deb, baseline) end
+                elseif myPos then
+                    local newHits = {}
+                    local function scanNew(container, tag, maxDist)
+                        if not container then return end
+                        local kids = container:GetChildren()
+                        for i = 1, #kids do
+                            local obj = kids[i]
+                            local okA, a = pcall(getAddr, obj)
+                            if okA and a and not baseline[a] then
+                                baseline[a] = true
+                                if obj ~= char then
+                                    local info = describeSniffObject(obj, myPos, tag)
+                                    if info and info.dist <= maxDist then
+                                        newHits[#newHits + 1] = info
+                                    end
+                                end
+                            end
+                        end
+                    end
+
+                    scanNew(Workspace, "NEW-WS", 350)
+                    scanNew(Workspace:FindFirstChild("Rifts"), "NEW-Rift", 999999)
+                    local deb = Workspace:FindFirstChild("Debris")
+                    if deb then
+                        local dk = deb:GetChildren()
+                        for i = math.max(1, #dk - 80), #dk do
+                            local obj = dk[i]
+                            local okA, a = pcall(getAddr, obj)
+                            if okA and a and not baseline[a] then
+                                baseline[a] = true
+                                local info = describeSniffObject(obj, myPos, "NEW-Debris")
+                                if info and info.dist <= 350 then
+                                    newHits[#newHits + 1] = info
+                                end
+                            end
+                        end
+                    end
+
+                    if #newHits > 0 then
+                        local out = { string.format("=== NEW SPAWNS @ %s ===", os.date("%H:%M:%S")) }
+                        for i = 1, #newHits do out[#out + 1] = newHits[i].line end
+                        local msg = table.concat(out, "\n") .. "\n"
+                        pcall(function()
+                            if appendfile then appendfile("bloodline_event_dump.txt", msg)
+                            elseif writefile then writefile("bloodline_event_dump.txt", msg) end
+                        end)
+                        if type(setclipboard) == "function" then pcall(setclipboard, msg) end
+                        print(msg)
+                        if notify then
+                            pcall(notify, "NEW SPAWN LOGGED", newHits[1].line:sub(1, 90), 5)
+                        end
+                    end
+                end
+                task.wait(0.25)
+            else
+                baseline = nil
+                task.wait(0.5)
+            end
+        end
+    end)
+end
+BX.startEventSniffer()
 
 if notify then pcall(notify, "Bloodline ESP", "Watchdog active! Crash tracker ready.", 4) end
 logDebug("Bloodline ESP time-sliced engine running.", true)
