@@ -585,6 +585,16 @@ local S = {
     bl_autodef_rep_overhead = 35,
     bl_autodef_ping_manual = false,
     bl_autodef_manual_ping = 65,
+
+    bl_autodef_wd = true,
+    bl_autodef_wd_dist = 315,
+    bl_autodef_wd_delay = 0.00,
+    bl_autodef_wd_adapt = true,
+    bl_autodef_wd_per10m = 0.090,
+    bl_autodef_wd_hold = 0.50,
+    bl_autodef_wl_en = true,
+    bl_autodef_wl_matcha = true,
+    bl_autodef_wl_players = {},
 }
 
 local settingsVersion = 0
@@ -1022,28 +1032,27 @@ if ok_jdui and res_jdui then
     local ctrlDelaySlider, ctrlDelayBox
     ctrlDelaySlider = islAutoDef:AddSlider({
         Title = "Delay Before Press (Timing)",
-        Description = "Adjust in 0.01s (10ms) increments, or type below",
+        Description = "Adjust in 0.001s (1ms) steps, or type any exact decimal below",
         Flag = "bl_autodef_delay",
-        Min = 0.0, Max = 2.0, Step = 0.01,
+        Min = 0.0, Max = 2.0, Step = 0.001,
         Default = 0.80,
         Suffix = " s",
         Callback = function(v)
-            local val = math.floor((tonumber(v) or 0.80) * 100 + 0.5) / 100
+            local val = math.floor((tonumber(v) or 0.80) * 1000 + 0.5) / 1000
             S.bl_autodef_delay = val
             settingsVersion = settingsVersion + 1
-            if ctrlDelayBox and tostring(ctrlDelayBox.Value) ~= string.format("%.2f", val) then
-                pcall(function() ctrlDelayBox:SetValue(string.format("%.2f", val), true) end)
+            if ctrlDelayBox and tostring(ctrlDelayBox.Value) ~= string.format("%.3f", val) then
+                pcall(function() ctrlDelayBox:SetValue(string.format("%.3f", val), true) end)
             end
         end
     })
     ctrlDelayBox = islAutoDef:AddTextbox({
         Title = "Exact Delay (Type seconds)",
-        Placeholder = "e.g. 0.80",
-        Default = string.format("%.2f", S.bl_autodef_delay or 0.80),
+        Placeholder = "e.g. 0.785",
+        Default = string.format("%.3f", S.bl_autodef_delay or 0.80),
         Callback = function(t)
             local num = tonumber(t)
-            if num and num >= 0 and num <= 3.0 then
-                num = math.floor(num * 100 + 0.5) / 100
+            if num and num >= 0 and num <= 5.0 then
                 S.bl_autodef_delay = num
                 settingsVersion = settingsVersion + 1
                 if ctrlDelaySlider then
@@ -1055,28 +1064,27 @@ if ok_jdui and res_jdui then
     local ctrlHoldSlider, ctrlHoldBox
     ctrlHoldSlider = islAutoDef:AddSlider({
         Title = "Block Hold Duration",
-        Description = "Adjust in 0.01s (10ms) increments, or type below",
+        Description = "Adjust in 0.001s (1ms) steps, or type any exact decimal below",
         Flag = "bl_autodef_hold",
-        Min = 0.05, Max = 1.0, Step = 0.01,
+        Min = 0.01, Max = 1.5, Step = 0.001,
         Default = 0.20,
         Suffix = " s",
         Callback = function(v)
-            local val = math.floor((tonumber(v) or 0.20) * 100 + 0.5) / 100
+            local val = math.floor((tonumber(v) or 0.20) * 1000 + 0.5) / 1000
             S.bl_autodef_hold = val
             settingsVersion = settingsVersion + 1
-            if ctrlHoldBox and tostring(ctrlHoldBox.Value) ~= string.format("%.2f", val) then
-                pcall(function() ctrlHoldBox:SetValue(string.format("%.2f", val), true) end)
+            if ctrlHoldBox and tostring(ctrlHoldBox.Value) ~= string.format("%.3f", val) then
+                pcall(function() ctrlHoldBox:SetValue(string.format("%.3f", val), true) end)
             end
         end
     })
     ctrlHoldBox = islAutoDef:AddTextbox({
         Title = "Exact Hold (Type seconds)",
-        Placeholder = "e.g. 0.35",
-        Default = string.format("%.2f", S.bl_autodef_hold or 0.20),
+        Placeholder = "e.g. 0.350",
+        Default = string.format("%.3f", S.bl_autodef_hold or 0.20),
         Callback = function(t)
             local num = tonumber(t)
-            if num and num >= 0.05 and num <= 2.0 then
-                num = math.floor(num * 100 + 0.5) / 100
+            if num and num >= 0.001 and num <= 2.0 then
                 S.bl_autodef_hold = num
                 settingsVersion = settingsVersion + 1
                 if ctrlHoldSlider then
@@ -1149,6 +1157,181 @@ if ok_jdui and res_jdui then
         Default = 65,
         Suffix = " ms",
         Callback = function(v) S.bl_autodef_manual_ping = tonumber(v) or 65; settingsVersion = settingsVersion + 1 end
+    })
+
+    local islWaterDragon = tabCombat:AddIsland({ Title = "Water Dragon Auto-Defense" })
+    islWaterDragon:AddToggle({
+        Title = "Auto Block Water Dragon",
+        Description = "Auto-blocks when a nearby player casts Water Dragon",
+        Flag = "bl_autodef_wd",
+        Default = true,
+        Callback = function(v) S.bl_autodef_wd = v; settingsVersion = settingsVersion + 1 end
+    })
+    islWaterDragon:AddSlider({
+        Title = "Max Caster Distance",
+        Description = "Only defend if caster is within this range",
+        Flag = "bl_autodef_wd_dist",
+        Min = 20, Max = 400, Step = 5,
+        Default = 315,
+        Suffix = " m",
+        Callback = function(v)
+            S.bl_autodef_wd_dist = math.floor(tonumber(v) or 315)
+            settingsVersion = settingsVersion + 1
+        end
+    })
+    local ctrlWdDelaySlider, ctrlWdDelayBox
+    ctrlWdDelaySlider = islWaterDragon:AddSlider({
+        Title = "Base Startup Delay (at 0m)",
+        Description = "Added to distance travel time (or fixed delay if adapt is off)",
+        Flag = "bl_autodef_wd_delay",
+        Min = 0.0, Max = 2.0, Step = 0.001,
+        Default = 0.00,
+        Suffix = " s",
+        Callback = function(v)
+            local val = math.floor((tonumber(v) or 0.00) * 1000 + 0.5) / 1000
+            S.bl_autodef_wd_delay = val
+            settingsVersion = settingsVersion + 1
+            if ctrlWdDelayBox and tostring(ctrlWdDelayBox.Value) ~= string.format("%.3f", val) then
+                pcall(function() ctrlWdDelayBox:SetValue(string.format("%.3f", val), true) end)
+            end
+        end
+    })
+    ctrlWdDelayBox = islWaterDragon:AddTextbox({
+        Title = "Exact WD Base Delay (Type s)",
+        Placeholder = "e.g. 0.000",
+        Default = string.format("%.3f", S.bl_autodef_wd_delay or 0.00),
+        Callback = function(t)
+            local num = tonumber(t)
+            if num and num >= 0 and num <= 5.0 then
+                S.bl_autodef_wd_delay = num
+                settingsVersion = settingsVersion + 1
+                if ctrlWdDelaySlider then
+                    pcall(function() ctrlWdDelaySlider:SetValue(num, true) end)
+                end
+            end
+        end
+    })
+    islWaterDragon:AddToggle({
+        Title = "Adapt Delay to Distance",
+        Description = "Scales delay by caster distance (0.10s around 10-12m)",
+        Flag = "bl_autodef_wd_adapt",
+        Default = true,
+        Callback = function(v) S.bl_autodef_wd_adapt = v; settingsVersion = settingsVersion + 1 end
+    })
+    local ctrlWdPer10mSlider, ctrlWdPer10mBox
+    ctrlWdPer10mSlider = islWaterDragon:AddSlider({
+        Title = "Extra Delay per 10m",
+        Description = "Travel time added per 10m (0.090 = ~0.10s at 11m)",
+        Flag = "bl_autodef_wd_per10m",
+        Min = 0.0, Max = 0.5, Step = 0.001,
+        Default = 0.090,
+        Suffix = " s",
+        Callback = function(v)
+            local val = math.floor((tonumber(v) or 0.090) * 1000 + 0.5) / 1000
+            S.bl_autodef_wd_per10m = val
+            settingsVersion = settingsVersion + 1
+            if ctrlWdPer10mBox and tostring(ctrlWdPer10mBox.Value) ~= string.format("%.3f", val) then
+                pcall(function() ctrlWdPer10mBox:SetValue(string.format("%.3f", val), true) end)
+            end
+        end
+    })
+    ctrlWdPer10mBox = islWaterDragon:AddTextbox({
+        Title = "Exact Delay per 10m (Type s)",
+        Placeholder = "e.g. 0.090",
+        Default = string.format("%.3f", S.bl_autodef_wd_per10m or 0.090),
+        Callback = function(t)
+            local num = tonumber(t)
+            if num and num >= 0 and num <= 2.0 then
+                S.bl_autodef_wd_per10m = num
+                settingsVersion = settingsVersion + 1
+                if ctrlWdPer10mSlider then
+                    pcall(function() ctrlWdPer10mSlider:SetValue(num, true) end)
+                end
+            end
+        end
+    })
+    local ctrlWdHoldSlider, ctrlWdHoldBox
+    ctrlWdHoldSlider = islWaterDragon:AddSlider({
+        Title = "Water Dragon Hold Duration",
+        Description = "Adjust in 0.001s (1ms) steps, or type any exact decimal below",
+        Flag = "bl_autodef_wd_hold",
+        Min = 0.01, Max = 1.5, Step = 0.001,
+        Default = 0.50,
+        Suffix = " s",
+        Callback = function(v)
+            local val = math.floor((tonumber(v) or 0.50) * 1000 + 0.5) / 1000
+            S.bl_autodef_wd_hold = val
+            settingsVersion = settingsVersion + 1
+            if ctrlWdHoldBox and tostring(ctrlWdHoldBox.Value) ~= string.format("%.3f", val) then
+                pcall(function() ctrlWdHoldBox:SetValue(string.format("%.3f", val), true) end)
+            end
+        end
+    })
+    ctrlWdHoldBox = islWaterDragon:AddTextbox({
+        Title = "Exact WD Hold (Type seconds)",
+        Placeholder = "e.g. 0.500",
+        Default = string.format("%.3f", S.bl_autodef_wd_hold or 0.50),
+        Callback = function(t)
+            local num = tonumber(t)
+            if num and num >= 0.001 and num <= 2.0 then
+                S.bl_autodef_wd_hold = num
+                settingsVersion = settingsVersion + 1
+                if ctrlWdHoldSlider then
+                    pcall(function() ctrlWdHoldSlider:SetValue(num, true) end)
+                end
+            end
+        end
+    })
+    islWaterDragon:AddToggle({
+        Title = "Ignore Whitelisted Players",
+        Description = "Do not parry when a whitelisted / friendly player casts",
+        Flag = "bl_autodef_wl_en",
+        Default = true,
+        Callback = function(v) S.bl_autodef_wl_en = v; settingsVersion = settingsVersion + 1 end
+    })
+    islWaterDragon:AddToggle({
+        Title = "Sync Matcha Friendly List",
+        Description = "Reads UserIds from workspace/friendly_list.json",
+        Flag = "bl_autodef_wl_matcha",
+        Default = true,
+        Callback = function(v)
+            S.bl_autodef_wl_matcha = v
+            settingsVersion = settingsVersion + 1
+            if BX.loadFriendlyWhitelist then pcall(BX.loadFriendlyWhitelist) end
+        end
+    })
+    islWaterDragon:AddDropdown({
+        Title = "Whitelisted Players",
+        Description = "Select players you do NOT want to parry",
+        Flag = "bl_autodef_wl_players",
+        Multi = true,
+        Searchable = true,
+        Default = {},
+        Options = function()
+            local list, seen = {}, {}
+            local lp = Players.LocalPlayer
+            local myName = lp and lp.Name
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p and p.Name and p.Name ~= myName and not seen[p.Name] then
+                    seen[p.Name] = true
+                    list[#list + 1] = p.Name
+                end
+            end
+            if type(S.bl_autodef_wl_players) == "table" then
+                for _, name in ipairs(S.bl_autodef_wl_players) do
+                    if type(name) == "string" and name ~= "" and not seen[name] then
+                        seen[name] = true
+                        list[#list + 1] = name
+                    end
+                end
+            end
+            table.sort(list)
+            return list
+        end,
+        Callback = function(vals)
+            S.bl_autodef_wl_players = type(vals) == "table" and vals or {}
+            settingsVersion = settingsVersion + 1
+        end
     })
 
     local islInspect = tabCombat:AddIsland({ Title = "Player Profile Inspector" })
@@ -1980,10 +2163,110 @@ local function budgetYield()
     end
 end
 
+local lastWdByPlayer = {}
+local lastWdGlobalAt = 0
+local matchaFriendlyIds = {}
+local matchaFriendlyLoadedAt = -100
+
+function BX.loadFriendlyWhitelist()
+    local ids = {}
+    if type(isfile) == "function" and type(readfile) == "function" and isfile("friendly_list.json") then
+        local ok, raw = pcall(readfile, "friendly_list.json")
+        if ok and type(raw) == "string" then
+            for numStr in raw:gmatch("%d+") do
+                local id = tonumber(numStr)
+                if id then ids[id] = true end
+            end
+        end
+    end
+    matchaFriendlyIds = ids
+    matchaFriendlyLoadedAt = os.clock()
+end
+BX.loadFriendlyWhitelist()
+
+function BX.isPlayerWhitelisted(who)
+    if not S.bl_autodef_wl_en or not who then return false end
+    local wl = S.bl_autodef_wl_players
+    if type(wl) == "table" then
+        local whoLower = string.lower(who)
+        for _, name in ipairs(wl) do
+            if type(name) == "string" and string.lower(name) == whoLower then
+                return true
+            end
+        end
+    end
+    if S.bl_autodef_wl_matcha then
+        local now = os.clock()
+        if (now - matchaFriendlyLoadedAt) > 10 then
+            pcall(BX.loadFriendlyWhitelist)
+        end
+        local p = Players:FindFirstChild(who)
+        local uid = p and p.UserId
+        if uid and matchaFriendlyIds[uid] then
+            return true
+        end
+    end
+    return false
+end
+
+function BX.checkWaterDragonAutoDefense(who, skill, root, now)
+    if not S.bl_autodef_wd then return end
+    if not who or type(skill) ~= "string" then return end
+    if not string.find(string.lower(skill), "water dragon", 1, true) then return end
+    if BX.isPlayerWhitelisted(who) then return end
+
+    now = now or os.clock()
+    if (now - (lastWdByPlayer[who] or 0)) < 3.0 then return end
+    if (now - lastWdGlobalAt) < 1.0 then return end
+
+    local lp = Players.LocalPlayer
+    if lp and who == lp.Name then return end
+
+    local dist = JutsuRadar.near and JutsuRadar.near[who]
+    local myChar = lp and lp.Character
+    local myRoot = myChar and (myChar:FindFirstChild("HumanoidRootPart") or myChar:FindFirstChild("Torso"))
+    if myRoot and root then
+        local ok1, p1 = pcall(getPosOf, myRoot)
+        local ok2, p2 = pcall(getPosOf, root)
+        if ok1 and ok2 and isValidVec3(p1) and isValidVec3(p2) then
+            dist = (p1 - p2).Magnitude
+        end
+    end
+    if not dist or dist ~= dist then return end
+
+    local maxDist = tonumber(S.bl_autodef_wd_dist) or 315
+    if dist > maxDist then return end
+
+    lastWdByPlayer[who] = now
+    lastWdGlobalAt = now
+
+    local baseDelay = tonumber(S.bl_autodef_wd_delay) or 0.00
+    local rawDelay = baseDelay
+    if S.bl_autodef_wd_adapt ~= false then
+        local per10m = tonumber(S.bl_autodef_wd_per10m) or 0.090
+        rawDelay = baseDelay + (dist / 10.0) * per10m
+    end
+    local rawHold  = tonumber(S.bl_autodef_wd_hold)  or 0.50
+    local delayTime = max(0, rawDelay)
+    local holdTime  = max(0.001, rawHold)
+
+    BX.pressBlock(delayTime, holdTime)
+
+    if S.bl_autodef_notify and notify then
+        pcall(notify, "WATER DRAGON PARRY", string.format("%s (%.1fm) | Parry in %.3fs (hold %.3fs)", who, dist, delayTime, holdTime), 3)
+    end
+    print(string.format("[WATER DRAGON AUTO-DEFENSE] %s cast Water Dragon at %.1fm! Delay: %.3fs | Hold: %.3fs (No Ping Comp)",
+        who, dist, delayTime, holdTime))
+end
+
 function setCast(key, skill, ttl, root, who)
     local now = os.clock()
     local lp = Players.LocalPlayer
     local isSelf = (who and lp and who == lp.Name)
+    if who and not isSelf and S.bl_autodef_wd then
+        pcall(BX.checkWaterDragonAutoDefense, who, skill, root, now)
+    end
+    if not S.bl_jutsu_tag then return end
     if isSelf and not S.bl_jutsu_self then return end
     local prefix = isSelf and "[SELF] " or ""
     local c = JutsuRadar.activeCasts[key]
@@ -2308,7 +2591,7 @@ end
 
 local tickCount = 0
 local function updateActiveCasts()
-    local combatActive = S.bl_jutsu_tag or S.bl_sub_en or S.bl_iframe_en or S.bl_mode_en or S.bl_stun_en or S.bl_stamina_en
+    local combatActive = S.bl_jutsu_tag or S.bl_autodef_wd or S.bl_sub_en or S.bl_iframe_en or S.bl_mode_en or S.bl_stun_en or S.bl_stamina_en
     if not combatActive then
         if next(JutsuRadar.activeCasts) then JutsuRadar.activeCasts = {} end
         return
@@ -2321,19 +2604,20 @@ local function updateActiveCasts()
     local ok0, e0 = pcall(refreshPlayers, now)
     if not ok0 then logDebug("Jutsu players error: " .. tostring(e0)) end
 
-    if S.bl_jutsu_tag then
+    if S.bl_jutsu_tag or S.bl_autodef_wd then
         local ok2, e2 = pcall(sectionCurrentSkill, now, far)
         if not ok2 then logDebug("Jutsu skill error: " .. tostring(e2)) end
-        if S.bl_jutsu_cd then
+        if S.bl_jutsu_cd or S.bl_autodef_wd then
             local ok1, e1 = pcall(sectionCooldowns, os.clock())
             if not ok1 then logDebug("Jutsu cooldown error: " .. tostring(e1)) end
         end
-        if tickCount % 3 == 0 then
+        if S.bl_jutsu_tag and tickCount % 3 == 0 then
             local ok3, e3 = pcall(sectionMobs, os.clock())
             if not ok3 then logDebug("Jutsu mob error: " .. tostring(e3)) end
         end
-    else
-        if next(JutsuRadar.activeCasts) then JutsuRadar.activeCasts = {} end
+    end
+    if not S.bl_jutsu_tag and next(JutsuRadar.activeCasts) then
+        JutsuRadar.activeCasts = {}
     end
 
     sectionPurge(os.clock())
@@ -2358,7 +2642,7 @@ BX.startDet = function()
             end
 
             local delay = CYCLE_OFF
-            if S.bl_jutsu_tag or S.bl_sub_en or S.bl_iframe_en or S.bl_mode_en or S.bl_stun_en or S.bl_stamina_en then
+            if S.bl_jutsu_tag or S.bl_autodef_wd or S.bl_sub_en or S.bl_iframe_en or S.bl_mode_en or S.bl_stun_en or S.bl_stamina_en then
                 if (JutsuRadar.order and JutsuRadar.order[1]) or (S.bl_jutsu_mobs and mobCands[1]) then
                     delay = CYCLE_ACTIVE
                 else
@@ -6270,7 +6554,7 @@ function BX.calculateCompensatedTiming(baseDelay, baseHold)
     local mult = tonumber(S.bl_autodef_ping_mult) or 1.0
     local compOffset = pingSec * mult
 
-    local compDelay = max(0.02, baseDelay - compOffset)
+    local compDelay = max(0, baseDelay - compOffset)
     local holdExtension = clamp(pingSec * 0.40, 0, 0.15)
     local compHold = baseHold + holdExtension
 
@@ -6301,7 +6585,7 @@ function BX.pressBlock(delayTime, holdTime)
             if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
             BX.blockHeldSince = os.clock()
             if keypress then pcall(keypress, 0x46) end
-            task.wait(max(0.05, holdTime))
+            task.wait(max(0.001, holdTime))
         end, errTrace)
         BX.releaseBlock()
         if not ok then logCrash("PressBlock", err, false) end
@@ -6317,7 +6601,7 @@ function BX.triggerTestParry()
     local rawHold = S.bl_autodef_hold or 0.20
     local delay, hold, dataPingMs = BX.calculateCompensatedTiming(rawDelay, rawHold)
     if notify then
-        pcall(notify, "TEST PARRY", string.format("Data Ping %dms | Parry in %.2fs (hold %.2fs)", floor(dataPingMs), delay, hold), 3)
+        pcall(notify, "TEST PARRY", string.format("Data Ping %dms | Parry in %.3fs (hold %.3fs)", floor(dataPingMs), delay, hold), 3)
     end
     BX.pressBlock(delay, hold)
     task.delay(delay + hold + 0.3, function() testParryRunning = false end)
