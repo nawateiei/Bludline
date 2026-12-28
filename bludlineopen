@@ -2654,6 +2654,85 @@ BX.startDet = function()
     end)
 end
 BX.startDet()
+
+-- Dedicated 50Hz Water Dragon Fast-Watch (eliminates 120-360ms JutsuDetector polling lag for close casts)
+local wdWatchTok = 0
+BX.startWdFastWatch = function()
+    wdWatchTok = wdWatchTok + 1
+    local myTok = wdWatchTok
+    task.spawn(function()
+        local entries = {}
+        local lastRebuild = -100
+        local lastCdVals = {}
+
+        while _G.Bloodline_running and _G.Bloodline_gen == MY_GEN and wdWatchTok == myTok do
+            if S.bl_autodef_wd and alive() then
+                local now = os.clock()
+                local lp = Players.LocalPlayer
+                local myName = lp and lp.Name
+
+                if (now - lastRebuild) >= 0.5 then
+                    lastRebuild = now
+                    local rsSet = JutsuRadar.rsSettingsCache or ReplicatedStorage:FindFirstChild("Settings")
+                    local cdFld = JutsuRadar.cdFolderCache or ReplicatedStorage:FindFirstChild("Cooldowns")
+                    local order = JutsuRadar.order
+                    local near  = JutsuRadar.near
+                    local roots = JutsuRadar.roots
+                    local maxD  = tonumber(S.bl_autodef_wd_dist) or 315
+                    local nextEntries = {}
+                    if order and near and roots then
+                        for i = 1, #order do
+                            local pn = order[i]
+                            local d  = near[pn]
+                            if not d or d > maxD then break end
+                            if pn ~= myName and not BX.isPlayerWhitelisted(pn) then
+                                local sf = rsSet and rsSet:FindFirstChild(pn)
+                                local cs = sf and sf:FindFirstChild("CurrentSkill")
+                                local cf = cdFld and cdFld:FindFirstChild(pn)
+                                local wd = cf and cf:FindFirstChild("Water Dragon")
+                                if cs or wd then
+                                    nextEntries[#nextEntries + 1] = {
+                                        name = pn,
+                                        root = roots[pn],
+                                        cs = cs,
+                                        wd = wd,
+                                    }
+                                end
+                            end
+                        end
+                    end
+                    entries = nextEntries
+                end
+
+                for i = 1, #entries do
+                    local e = entries[i]
+                    local triggered = false
+                    if e.cs then
+                        local okV, v = pcall(getValue, e.cs)
+                        if okV and type(v) == "string" and string.find(string.lower(v), "water dragon", 1, true) then
+                            pcall(BX.checkWaterDragonAutoDefense, e.name, "Water Dragon", e.root, now)
+                            triggered = true
+                        end
+                    end
+                    if e.wd then
+                        local okC, cur = pcall(getValue, e.wd)
+                        if okC and type(cur) == "number" then
+                            local prev = lastCdVals[e.name]
+                            if prev ~= nil and cur > prev + 0.05 and not triggered then
+                                pcall(BX.checkWaterDragonAutoDefense, e.name, "Water Dragon", e.root, now)
+                            end
+                            lastCdVals[e.name] = cur
+                        end
+                    end
+                end
+                task.wait(0.02)
+            else
+                task.wait(0.25)
+            end
+        end
+    end)
+end
+BX.startWdFastWatch()
 end
 
 -- ============================================================
@@ -2731,16 +2810,22 @@ local function findItemPos(obj, cname)
 end
 
 local function addWorldBoss(obj, objName, addr)
-    if not P_needMobs then return end
     local root = obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Torso") or obj:FindFirstChildOfClass("BasePart")
     local hum = obj:FindFirstChildOfClass("Humanoid")
     if root and hum and isAliveHum(hum) then
         local okP, rp = pcall(getPosOf, root)
         local d = (okP and isValidVec3(rp)) and (P_myPos - rp).Magnitude or 1e9
         if d ~= d then d = 1e9 end
-        P_freshCands[#P_freshCands + 1] = {
-            name = objName, model = obj, root = root, hum = hum, dist = d, addr = addr,
-        }
+        local okMH, maxHp = pcall(getMaxHp, hum)
+        if not okMH or not isValidNum(maxHp) or maxHp <= 0 then maxHp = 1000 end
+        local cleanName = objName
+        if S.bl_mob_clean then cleanName = string.gsub(objName, "%d+$", "") end
+        P_freshMobs[#P_freshMobs + 1] = { root = root, hum = hum, name = cleanName, maxHp = maxHp, dist = d }
+        if P_needMobs then
+            P_freshCands[#P_freshCands + 1] = {
+                name = cleanName, model = obj, root = root, hum = hum, dist = d, addr = addr,
+            }
+        end
     end
 end
 
@@ -3258,17 +3343,21 @@ local function processObject(obj, didYield)
     local okMH, maxHp = pcall(getMaxHp, hum)
     if not okMH or not isValidNum(maxHp) or maxHp <= 0 then maxHp = 100 end
 
+    local isWorldBoss = (obj:FindFirstChild("WorldBoss") ~= nil)
     local hintCombat = hasCombatHint(objName)
-    local isKnownFriendly = (tagVal == "Dialog")
+    local isBossMob = isWorldBoss or (maxHp > 100 and not FRIENDLY_NPCS[objName])
+    local isKnownFriendly = (not isBossMob) and (
+        (tagVal == "Dialog")
         or FRIENDLY_NPCS[objName]
         or (maxHp <= 100 and tagVal ~= "Combat"
             and not string.find(objName, "Bandit", 1, true)
             and not string.find(objName, "Guard", 1, true)
             and not string.find(objName, "Clone", 1, true))
-
-    local isCombat = not isKnownFriendly and (
-        tagVal == "Combat" or hintCombat or maxHp > 100 or hp < maxHp
     )
+
+    local isCombat = isBossMob or (not isKnownFriendly and (
+        tagVal == "Combat" or hintCombat or maxHp > 100 or hp < maxHp
+    ))
 
     local cleanName = objName
     if S.bl_mob_clean then cleanName = string.gsub(objName, "%d+$", "") end
@@ -6578,14 +6667,30 @@ function BX.pressBlock(delayTime, holdTime)
     if BX.blockBusy then return false end
     BX.blockBusy = true
     local myGen = MY_GEN
+    local hold = max(0.001, holdTime)
+
+    if delayTime <= 0.015 then
+        if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
+        BX.blockHeldSince = os.clock()
+        if keypress then pcall(keypress, 0x46) end
+        task.spawn(function()
+            local ok, err = xpcall(function()
+                task.wait(hold)
+            end, errTrace)
+            BX.releaseBlock()
+            if not ok then logCrash("PressBlock", err, false) end
+        end)
+        return true
+    end
+
     task.spawn(function()
         local ok, err = xpcall(function()
-            if delayTime > 0 then task.wait(delayTime) end
+            task.wait(delayTime)
             if _G.Bloodline_gen ~= myGen or not _G.Bloodline_running then return end
             if type(setrobloxinput) == "function" then pcall(setrobloxinput, true) end
             BX.blockHeldSince = os.clock()
             if keypress then pcall(keypress, 0x46) end
-            task.wait(max(0.001, holdTime))
+            task.wait(hold)
         end, errTrace)
         BX.releaseBlock()
         if not ok then logCrash("PressBlock", err, false) end
